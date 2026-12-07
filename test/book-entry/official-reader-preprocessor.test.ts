@@ -120,6 +120,50 @@ describe("book-entry official Reader preprocessor", () => {
 		);
 	});
 
+	it("keeps the lines after a conditional in a whole-file include on their own source lines", async () => {
+		const root = join(fixtureRoot, "conditionals");
+		const entry = writeFixture(
+			"conditionals/book.adoc",
+			"= Book\n\ninclude::chapter.adoc[]\n",
+		);
+		writeFixture(
+			"conditionals/chapter.adoc",
+			[
+				"== Chapter",
+				"",
+				"ifndef::never[]",
+				"Shown: never is not set.",
+				"endif::[]",
+				"",
+				"ifdef::never[]",
+				"Hidden.",
+				"endif::[]",
+				"",
+				"After the conditionals xref:x[].",
+			].join("\n"),
+		);
+
+		const document = await parseAbundantTree({
+			sourcePath: entry,
+			mode: "book-entry",
+			documentRoot: root,
+		});
+
+		// 0.8.2 逐行配对时把官方读掉的指令行也算了一行，从第一条条件指令起整体错位：Hidden. 出现、正文重复、
+		// xref 报了两次，没有诊断。
+		expect(document.sourceText ?? "").not.toContain("Hidden.");
+		expect(
+			(document.sourceText ?? "").match(/After the conditionals/gu),
+		).toHaveLength(1);
+		expect(
+			document.xrefOccurrences.map((xref) => [
+				xref.source?.relativePath,
+				xref.sourceSpan?.start.line,
+			]),
+		).toEqual([["chapter.adoc", 11]]);
+		expect(document.toolDiagnostics).toEqual([]);
+	});
+
 	it("records tag, tags, and line-range selected source origins", async () => {
 		const entryPath = writeFixture(
 			"selection/book.adoc",

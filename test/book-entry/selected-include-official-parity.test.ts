@@ -3,11 +3,7 @@ import { dirname, join } from "node:path";
 import { loadFile } from "@asciidoctor/core";
 import { describe, expect, it } from "vitest";
 import { createAsciidoctorFileAdapter } from "../../src/asciidoctor-file-adapter";
-import {
-	parseIncludeAttributes,
-	selectionSurface,
-} from "../../src/book-entry/include-attribute-model";
-import { mapIncludeSelection } from "../../src/book-entry/include-selection-mapper";
+import { parseIncludeAttributes } from "../../src/book-entry/include-attribute-model";
 import { preprocessBookEntryWithOfficialReader } from "../../src/book-entry/official-reader-preprocessor";
 import { parseAbundantTree } from "../../src/index";
 import type { SectionNode } from "../../src/model";
@@ -87,47 +83,59 @@ const selectors = [
 	"tag=x,tag=y",
 ];
 
-describe("selected include parity with the official Reader", () => {
+describe("selected include origins against the official Reader", () => {
 	for (const [marker, [open, close]] of Object.entries(markers)) {
-		it(`selects the same lines as Asciidoctor for ${marker} tag markers`, async () => {
+		it(`maps the lines Asciidoctor selects for ${marker} tag markers to their source lines`, async () => {
 			const source = taggedSource(open, close);
-			const sourcePath = writeFixture(
+			const sourceLines = source.split("\n");
+			writeFixture(
 				`markers/${encodeURIComponent(marker)}/code.txt`,
 				`${source}\n`,
 			);
-			const mismatches: string[] = [];
+			const failures: string[] = [];
 			for (const surface of selectors) {
 				const entry = writeFixture(
 					`markers/${encodeURIComponent(marker)}/book.adoc`,
 					`----\ninclude::code.txt[${surface}]\n----\n`,
 				);
-				const official = (
+				// 裁判：官方 Reader 在两行 ---- 之间交出的行，与游标、出处都无关。
+				const reader = (
 					await createAsciidoctorFileAdapter().readPreprocessedLines({
 						sourcePath: entry,
 						baseDir: dirname(entry),
 					})
-				).lines
-					.filter((line) => line.cursor.file === sourcePath)
-					.map((line) => line.text);
-				// 走与预处理器相同的 attrlist 解析：`tags=x,z` 里的逗号先分开属性，官方只拿到 `tags=x`。
-				// 没有选取时官方按整份引入。
-				const selector = selectionSurface(parseIncludeAttributes(surface));
-				const lines = `${source}\n`.split("\n");
-				const mapping = selector
-					? mapIncludeSelection(`${source}\n`, selector)
-					: undefined;
-				const ours = !mapping
-					? source.split("\n")
-					: mapping.ok
-						? mapping.lines.map((line) => lines[line - 1])
-						: [];
-				if (JSON.stringify(ours) !== JSON.stringify(official)) {
-					mismatches.push(
-						`${surface}: ours ${JSON.stringify(ours)} official ${JSON.stringify(official)}`,
+				).lines.map((line) => line.text);
+				// aat 不映射的属性（`tags=x,z` 的逗号拆出一个位置属性 z）：这次 include 被拒收，输出不进 logical document。
+				const rejected =
+					parseIncludeAttributes(surface).classification === "unmapped";
+				const official = rejected
+					? []
+					: reader.slice(1, reader.lastIndexOf("----"));
+				const document = await preprocessBookEntryWithOfficialReader({
+					adapter: createAsciidoctorFileAdapter(),
+					sourcePath: entry,
+					documentRoot: dirname(entry),
+				});
+				const included = document.lines.filter(
+					(line) => "origin" in line && line.origin.relativePath === "code.txt",
+				);
+				const texts = included.map((line) => line.text);
+				const unfaithful = included.filter(
+					(line) =>
+						"origin" in line &&
+						sourceLines[line.origin.sourceLine - 1] !== line.text,
+				);
+				if (
+					JSON.stringify(texts) !== JSON.stringify(official) ||
+					unfaithful.length > 0 ||
+					document.lines.some((line) => line.kind === "degraded")
+				) {
+					failures.push(
+						`${surface}: ours ${JSON.stringify(texts)} official ${JSON.stringify(official)}`,
 					);
 				}
 			}
-			expect(mismatches).toEqual([]);
+			expect(failures).toEqual([]);
 		});
 	}
 });
@@ -215,18 +223,24 @@ describe("source coordinates after a selected include", () => {
 		).not.toContain("origin-map.selection-mismatch");
 	});
 
-	it("degrades only the include that does not line up, reports it, and keeps later headings aligned", async () => {
+	it("maps the lines around a conditional the Reader drops inside a selection", async () => {
 		const root = join(fixtureRoot, "conditional-in-tag");
 		const entry = writeFixture(
 			"conditional-in-tag/book.adoc",
 			"= T\n:doctype: book\n\ninclude::cond.adoc[tag=x]\n\n== 乙\n\n正文。\n",
 		);
-		// 选中区域里的条件块被官方 Reader 吃掉，aat 的行集里还有它：这一次 include 对不上。
+		// 选中区域里的条件块被官方 Reader 吃掉：行号从首条选中行逐行累加的官方游标在这里错开，每行的出处不受影响
+		// （出处补丁按行携带；从前 aat 自己算行集、与官方逐行配对，这里只能降级）。
 		writeFixture(
 			"conditional-in-tag/cond.adoc",
 			"// tag::x[]\nbefore\nifdef::never[]\nhidden\nendif::[]\nshown\n// end::x[]\n",
 		);
 
+		const logical = await preprocessBookEntryWithOfficialReader({
+			adapter: createAsciidoctorFileAdapter(),
+			sourcePath: entry,
+			documentRoot: root,
+		});
 		const document = await parseAbundantTree({
 			sourcePath: entry,
 			mode: "book-entry",
@@ -234,19 +248,15 @@ describe("source coordinates after a selected include", () => {
 		});
 		const yi = headings(document).find((heading) => heading.title === "乙");
 
+		expect(originsOf(logical, ["before", "hidden", "shown"])).toEqual([
+			"before@cond.adoc:2",
+			"shown@cond.adoc:6",
+		]);
 		expect([yi?.source?.relativePath, yi?.line]).toEqual(["book.adoc", 6]);
-		expect(document.toolDiagnostics[0]).toEqual(
-			expect.objectContaining({
-				level: "warning",
-				code: "origin-map.selection-mismatch",
-				message: expect.stringContaining(
-					"Include 'cond.adoc' at book.adoc:4 with tag=x",
-				),
-			}),
-		);
+		expect(document.toolDiagnostics).toEqual([]);
 	});
 
-	it("keeps a nested include after a dropped conditional out of the coordinates", async () => {
+	it("maps a nested include after a dropped conditional to its own file", async () => {
 		const root = join(fixtureRoot, "conditional-then-nested");
 		const entry = writeFixture(
 			"conditional-then-nested/book.adoc",
@@ -263,19 +273,14 @@ describe("source coordinates after a selected include", () => {
 			sourcePath: entry,
 			documentRoot: root,
 		});
-		const record = (text: string) =>
-			document.lines.find((line) => line.text === text);
 
-		expect(record("n1")?.kind).toBe("degraded");
-		expect(record("after")?.kind).toBe("degraded");
-		expect(record("== B")).toEqual(
-			expect.objectContaining({
-				origin: expect.objectContaining({
-					relativePath: "book.adoc",
-					sourceLine: 6,
-				}),
-			}),
-		);
+		expect(originsOf(document, ["before", "n1", "after", "== B"])).toEqual([
+			"before@part.adoc:2",
+			"n1@nested.adoc:1",
+			"after@part.adoc:7",
+			"== B@book.adoc:6",
+		]);
+		expect(document.diagnostics).toEqual([]);
 	});
 
 	it("does not take Reader's leveloffset lines for selected lines when the selection has gaps", async () => {
@@ -344,20 +349,22 @@ describe("source coordinates after a selected include", () => {
 });
 
 describe("adjacent selected includes of the same file", () => {
-	// 紧挨着的几条 include（中间没有外层文件的行）只能靠官方 Reader 的推入身份分界。期望的来源序列就是每条
-	// include 的选中行依次拼接：选行本身已由上面的逐行对照表与官方核对过。小棉复核时用行号启发式在这种
-	// 写法上随机撞出过 0.75% 的假坐标（空行与 `}` 的文本巧合），所以这里随机组合、逐条比对来源。
+	// 紧挨着的几条 include（中间没有外层文件的行）：期望的来源序列就是每条 include 的选中行依次拼接。小棉复核时
+	// 用行号启发式在这种写法上随机撞出过 0.75% 的假坐标（空行与 `}` 的文本巧合），所以这里随机组合、逐条比对来源。
 	const code = ["first", "", "}", "", "}", "m", "", "}", "e", "", "}", "z"];
-	const choices = [
-		"lines=1;9",
-		"lines=4..12",
-		"lines=2..3",
-		"lines=5;7;11",
-		"lines=12",
-		"lines=1..",
-		"lines=3..1",
-		"lines=6;8",
-	];
+	// 各写法选中的行，照官方的语义写出（与被测的出处互不相干）：倒序的 3..1 一个行号也展开不出来，官方按整份引入。
+	const whole = Array.from({ length: code.length }, (_, index) => index + 1);
+	const selected: Record<string, readonly number[]> = {
+		"lines=1;9": [1, 9],
+		"lines=4..12": whole.slice(3),
+		"lines=2..3": [2, 3],
+		"lines=5;7;11": [5, 7, 11],
+		"lines=12": [12],
+		"lines=1..": whole,
+		"lines=3..1": whole,
+		"lines=6;8": [6, 8],
+	};
+	const choices = Object.keys(selected);
 
 	function random(seed: number) {
 		let state = seed;
@@ -383,13 +390,7 @@ describe("adjacent selected includes of the same file", () => {
 				"adjacent/book.adoc",
 				`= T\n\n----\n${picked.map((surface) => `include::code.txt[${surface}]`).join("\n")}\n----\n\n== After\n`,
 			);
-			const expected = picked.flatMap((surface) => {
-				const selector = selectionSurface(parseIncludeAttributes(surface));
-				const mapping = selector
-					? mapIncludeSelection(`${code.join("\n")}\n`, selector)
-					: undefined;
-				return mapping?.ok ? mapping.lines : [];
-			});
+			const expected = picked.flatMap((surface) => selected[surface] ?? []);
 			const document = await preprocessBookEntryWithOfficialReader({
 				adapter: createAsciidoctorFileAdapter(),
 				sourcePath: entry,
@@ -486,3 +487,14 @@ describe("adjacent selected includes of the same file", () => {
 		expect(document.diagnostics).toEqual([]);
 	});
 });
+
+function originsOf(
+	document: Awaited<ReturnType<typeof preprocessBookEntryWithOfficialReader>>,
+	texts: readonly string[],
+): string[] {
+	return document.lines.flatMap((line) =>
+		"origin" in line && texts.includes(line.text)
+			? [`${line.text}@${line.origin.relativePath}:${line.origin.sourceLine}`]
+			: [],
+	);
+}

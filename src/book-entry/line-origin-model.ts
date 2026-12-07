@@ -2,7 +2,7 @@ import type { OfficialIncludes } from "../asciidoctor-adapter";
 import type { LineTable } from "../source-lines";
 import type { ColumnMap, IdentityColumnMap } from "./column-map";
 import { type BookEntryDiagnostic, constructionError } from "./diagnostics";
-import type { IncludeLineSelector } from "./include-selection-mapper";
+import type { IncludeLineSelector } from "./include-attribute-model";
 
 export type ReaderLineCursor = {
 	readonly file?: string | undefined;

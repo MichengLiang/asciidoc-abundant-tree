@@ -16,6 +16,7 @@ import {
 	registerIncludeResolvers,
 } from "./book-entry/include-resolvers";
 import type { ReaderLineCursor } from "./book-entry/line-origin-model";
+import { includeDirectivePattern } from "./book-entry/reader-directive-patterns";
 import type { IncludeResolver } from "./model";
 
 // 只在 Node 上用的这一层：从文件加载（single-file）与逐行读官方 Reader 的预处理输出（book-entry）。
@@ -24,7 +25,20 @@ import type { IncludeResolver } from "./model";
 export type OfficialReaderLine = {
 	readonly text: string;
 	readonly cursor: ReaderLineCursor;
+	// 这一行在源文里的出处（出处补丁按行携带）：Reader 补出来的行（leveloffset 前后的属性行与空行）没有出处。
+	readonly origin: ReaderLineOrigin | null;
 	readonly push: ReaderPush;
+};
+
+export type ReaderLineOrigin = {
+	readonly file: string;
+	readonly line: number;
+};
+
+// 官方读掉的一条 include 指令行：它的出处与原文。
+export type ReaderIncludeDirective = {
+	readonly text: string;
+	readonly origin: ReaderLineOrigin;
 };
 
 // 这一行出自官方 Reader 的哪一次推入。include 每展开一次，Reader 就把当时的状态压进 includeStack，压进去的
@@ -36,12 +50,17 @@ export type ReaderPush = {
 	readonly id: number;
 	readonly depth: number;
 	readonly resolved?: ResolvedInclude;
+	// 引起这次推入的 include 指令；根文档没有。
+	readonly directive?: ReaderIncludeDirective;
 };
 
 // 官方 Reader 展开 include 的结果：逐行的输出，以及展开时登记下的 catalog.includes。逻辑文档交给官方解析时要带上
 // 这张表，官方才把指向被拼进来的文件的 xref 认作本文档（10 号书「Asciidoctor 调用」）。
 export type OfficialPreprocessing = {
 	readonly lines: readonly OfficialReaderLine[];
+	// 官方读掉、却没有推入任何行的 include 指令：选取为空、可选的文件不存在、解析器交回空文本。被条件指令排除的
+	// 指令官方不读，不在这里。
+	readonly unpushedDirectives: readonly ReaderIncludeDirective[];
 	readonly includes: OfficialIncludes;
 };
 
@@ -97,13 +116,28 @@ export function createAsciidoctorFileAdapter(): AsciidoctorFileAdapter {
 				attributes: options.attributes ?? {},
 				extension_registry: registry,
 			});
-			const reader: PreprocessorReader = document.getReader();
+			const reader = document.getReader() as PreprocessorReader & TracedReader;
 			const lines: OfficialReaderLine[] = [];
 			const pushIds = new WeakMap<object, number>();
+			const pushDirectives = new Map<number, ReaderIncludeDirective>();
+			const unpushedDirectives: ReaderIncludeDirective[] = [];
+			let pending: ReaderIncludeDirective[] = [];
+			let traced = 0;
 			let pushes = 0;
 			while (true) {
 				const before = readerCursorEvidence(reader.getCursor());
 				const text = await reader.readLine();
+				// 这次读进来时官方读掉的 include 指令（出处补丁的已读记录里标为 directive 的行）。
+				for (const entry of reader._shifted.slice(traced)) {
+					if (
+						entry.directive &&
+						entry.origin &&
+						includeDirectivePattern.test(entry.text)
+					) {
+						pending.push({ text: entry.text, origin: entry.origin });
+					}
+				}
+				traced = reader._shifted.length;
 				if (text === undefined || text === null) {
 					break;
 				}
@@ -114,22 +148,46 @@ export function createAsciidoctorFileAdapter(): AsciidoctorFileAdapter {
 				if (frame && !pushIds.has(frame)) {
 					pushes += 1;
 					pushIds.set(frame, pushes);
+					// 引起这次推入的是最近读掉的那条指令；在它之前读掉的都没有推入任何行。
+					const directive = pending.pop();
+					if (directive) pushDirectives.set(pushes, directive);
+					unpushedDirectives.push(...pending);
+					pending = [];
 				}
+				const id = frame ? (pushIds.get(frame) ?? 0) : 0;
 				const resolved = frame ? resolutions.get(frame) : undefined;
+				const directive = pushDirectives.get(id);
 				lines.push({
 					text,
 					cursor: cursorForReturnedReaderLine(before, after),
+					origin: reader.lastOrigin,
 					push: {
-						id: frame ? (pushIds.get(frame) ?? 0) : 0,
+						id,
 						depth: stack.length,
 						...(resolved ? { resolved } : {}),
+						...(directive ? { directive } : {}),
 					},
 				});
 			}
-			return { lines, includes: { ...document.catalog.includes } };
+			unpushedDirectives.push(...pending);
+			return {
+				lines,
+				unpushedDirectives,
+				includes: { ...document.catalog.includes },
+			};
 		},
 	};
 }
+
+// 出处补丁给 Reader 加的读取口（patches/@asciidoctor__core）：已读记录逐行带着出处与原文，预处理指令行另有标记。
+type TracedReader = {
+	readonly lastOrigin: ReaderLineOrigin | null;
+	readonly _shifted: readonly {
+		readonly origin: ReaderLineOrigin | null;
+		readonly text: string;
+		readonly directive: boolean;
+	}[];
+};
 
 function readerCursorEvidence(
 	cursor: ReturnType<PreprocessorReader["getCursor"]>,

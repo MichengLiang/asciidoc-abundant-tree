@@ -2,10 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import type {
 	AsciidoctorFileAdapter,
 	OfficialReaderLine,
-	ReaderPush,
+	ReaderIncludeDirective,
 } from "../asciidoctor-file-adapter";
 import type { IncludeResolver } from "../model";
-import type { SourceLine } from "../source-lines";
 import {
 	createIdentityColumnMap,
 	createIndentOffsetColumnMap,
@@ -13,7 +12,6 @@ import {
 import type { BookEntryDiagnostic } from "./diagnostics";
 import { constructionError } from "./diagnostics";
 import {
-	hasLeveloffsetSurface,
 	hasOptionalSurface,
 	type IncludeAttributes,
 	indentSurface,
@@ -21,14 +19,12 @@ import {
 	selectionSurface,
 } from "./include-attribute-model";
 import { claimingResolver } from "./include-resolvers";
-import { mapIncludeSelection } from "./include-selection-mapper";
 import {
 	assertSourceAwareLogicalDocumentInvariants,
 	type IncludeDirectiveEvidence,
 	type IncludeSelector,
 	type LogicalLineRecord,
 	type SourceAwareLogicalDocument,
-	type SourceFileRecord,
 } from "./line-origin-model";
 import { buildParserSafeLogicalText } from "./parser-safe-logical-text";
 import {
@@ -57,20 +53,6 @@ type IncludeDirective = {
 	readonly target: string;
 	readonly attrlist: string;
 	readonly escaped: boolean;
-};
-
-type PreprocessorState = {
-	readonly documentRoot: string;
-	readonly includeResolvers: readonly IncludeResolver[];
-	readonly officialLines: readonly OfficialReaderLine[];
-	readonly sourceSet: ReturnType<typeof createSourceSet>;
-	readonly records: LogicalLineRecord[];
-	readonly diagnostics: BookEntryDiagnostic[];
-	readonly optionalIncludes: IncludeDirectiveEvidence[];
-	readonly includeStack: string[];
-	officialIndex: number;
-	// 正在登记的那一次官方推入（见 ReaderPush）；进入一次 include 时换成它的推入，读完换回。
-	currentPush: ReaderPush;
 };
 
 const asciidocExtensionPattern = /\.(?:adoc|asciidoc|asc|ad|txt)$/u;
@@ -180,410 +162,378 @@ export async function preprocessBookEntryWithOfficialReader(
 		}),
 		includeResolution: { resolvers: includeResolvers, documentRoot },
 	});
-	const state: PreprocessorState = {
-		documentRoot,
-		includeResolvers,
-		officialLines: official.lines,
-		sourceSet: createSourceSet({ documentRoot }),
-		records: [],
-		diagnostics: [],
-		optionalIncludes: [],
-		includeStack: [],
-		officialIndex: 0,
-		currentPush: { id: 0, depth: 0 },
-	};
+	const sourceSet = createSourceSet({ documentRoot });
+	sourceSet.registerFile(entryPath);
+	const diagnostics: BookEntryDiagnostic[] = [];
+	const optionalIncludes: IncludeDirectiveEvidence[] = [];
+	const records: LogicalLineRecord[] = [];
 
-	appendSourceFile(entryPath, state);
-	consumeUnmappedOfficialTail(state);
-	const safe = buildParserSafeLogicalText(state.records);
+	// 官方读掉却没有推入行的指令：缺失的可选文件记为 optional include，选取为空报一条 warning。
+	for (const directive of official.unpushedDirectives) {
+		const checked = checkDirective(directive, documentRoot, includeResolvers);
+		diagnostics.push(...checked.diagnostics);
+		if (checked.kind !== "file") {
+			continue;
+		}
+		if (!existsSync(checked.includePath)) {
+			optionalIncludes.push(checked.evidence);
+		} else if (checked.selector) {
+			diagnostics.push({
+				level: "warning",
+				code: "origin-map.selection-mismatch",
+				message: `Include '${relativePathWithinDocumentRoot(documentRoot, checked.includePath)}' at ${checked.evidence.relativePath}:${checked.evidence.sourceLine} with ${selectorSurface(checked.selector)} selects no source lines.`,
+			});
+		}
+	}
+
+	// 逐条照官方 Reader 的输出登记：每一行带着它的出处（出处补丁），不再由 aat 自己展开、与官方逐行配对。
+	const pushes = new Map<number, PushReading>();
+	const mismatches = new Map<number, Mismatch>();
+	let skippingDepth: number | undefined;
+	for (const line of official.lines) {
+		if (skippingDepth !== undefined && line.push.depth > skippingDepth) {
+			continue;
+		}
+		skippingDepth = undefined;
+		const push = readPush(
+			line,
+			pushes,
+			documentRoot,
+			includeResolvers,
+			diagnostics,
+		);
+		if (push.rejected) {
+			// 属性 aat 不映射的 include：它的输出（连同嵌套的推入）不进 logical document。
+			skippingDepth = line.push.depth - 1;
+			continue;
+		}
+		const sourceFile = line.origin
+			? sourceSet.registerFile(line.origin.file)
+			: undefined;
+		const originText =
+			line.origin && sourceFile
+				? (sourceFile.lineTable.lines[line.origin.line - 1]?.text ?? "")
+				: undefined;
+		// 官方原地替换掉的 include 指令（不能读的 URI、缺失的文件……）：交出来的是替换文字，指令本身照样分类。
+		if (
+			line.origin &&
+			originText !== undefined &&
+			line.text !== originText.trimEnd() &&
+			isUnescapedIncludeDirective(originText)
+		) {
+			const checked = checkDirective(
+				{ text: originText, origin: line.origin },
+				documentRoot,
+				includeResolvers,
+			);
+			diagnostics.push(...checked.diagnostics);
+			if (checked.kind === "rejected") {
+				continue;
+			}
+		}
+		// 一行对不上以后，这次推入余下的行也不再可信：宿主交回的文本可能整段错位，`}`、空行这类行会碰巧与源文相同。
+		if (
+			mismatches.has(line.push.id) ||
+			(line.origin &&
+				originText !== undefined &&
+				!readsAsSource(line.text, originText, push))
+		) {
+			records.push(
+				degradedRecord(
+					line,
+					records.length + 1,
+					mismatchOf(line, mismatches, documentRoot, push),
+				),
+			);
+			continue;
+		}
+		records.push(lineRecord(line, push, records.length + 1, sourceSet));
+	}
+	for (const mismatch of mismatches.values()) {
+		mismatch.diagnostic.message = mismatch.message(mismatch.count);
+		diagnostics.push(mismatch.diagnostic);
+	}
+
+	const safe = buildParserSafeLogicalText(records);
 	const document: SourceAwareLogicalDocument = {
 		entryPath,
 		documentRoot,
 		logicalText: safe.text,
 		lines: safe.lineRecords,
-		sourceFiles: state.sourceSet.records(),
+		sourceFiles: sourceSet.records(),
 		officialIncludes: official.includes,
-		diagnostics: state.diagnostics,
-		...(state.optionalIncludes.length > 0
-			? { optionalIncludes: state.optionalIncludes }
-			: {}),
+		diagnostics,
+		...(optionalIncludes.length > 0 ? { optionalIncludes } : {}),
 	};
 	assertSourceAwareLogicalDocumentInvariants(document);
 	return document;
 }
 
-function appendSourceFile(
-	absolutePath: string,
-	state: PreprocessorState,
-): void {
-	const existingIndex = state.includeStack.indexOf(absolutePath);
-	if (existingIndex !== -1) {
-		const cycle = [...state.includeStack.slice(existingIndex), absolutePath];
-		throw constructionError(
-			"include.cycle",
-			`Include graph contains a cycle: ${cycle.join(" -> ")}.`,
-		);
+// 一次推入怎样登记它的行：引起它的指令选了哪些行、加了多少缩进，或由哪个解析器交回。
+type PushReading = {
+	readonly rejected: boolean;
+	readonly selector?: IncludeSelector;
+	readonly indent?: ReturnType<typeof indentSurface>;
+};
+
+function readPush(
+	line: OfficialReaderLine,
+	pushes: Map<number, PushReading>,
+	documentRoot: string,
+	includeResolvers: readonly IncludeResolver[],
+	diagnostics: BookEntryDiagnostic[],
+): PushReading {
+	const known = pushes.get(line.push.id);
+	if (known) {
+		return known;
 	}
-	state.includeStack.push(absolutePath);
-	const sourceFile = state.sourceSet.registerFile(absolutePath);
-	try {
-		for (const line of authoredLines(sourceFile)) {
-			const directive = parseReaderIncludeDirective(line.text);
-			if (!directive) {
-				appendPhysicalLine(sourceFile, line, state);
-				continue;
-			}
-			if (directive.escaped) {
-				appendEscapedIncludeLine(sourceFile, line, state);
-				continue;
-			}
-			appendIncludeDirective(sourceFile, line, directive, state);
-		}
-	} finally {
-		state.includeStack.pop();
+	const directive = line.push.directive;
+	let reading: PushReading = { rejected: false };
+	if (directive) {
+		const checked = checkDirective(directive, documentRoot, includeResolvers);
+		diagnostics.push(...checked.diagnostics);
+		const indent = indentSurface(checked.attributes);
+		reading = {
+			rejected: checked.kind === "rejected",
+			...(line.push.resolved
+				? { selector: { kind: "resolver", target: line.push.resolved.target } }
+				: checked.kind === "file" && checked.selector
+					? { selector: checked.selector }
+					: {}),
+			...(indent ? { indent } : {}),
+		};
 	}
+	pushes.set(line.push.id, reading);
+	return reading;
 }
 
-function appendIncludeDirective(
-	containingFile: SourceFileRecord,
-	line: SourceLine,
-	directive: IncludeDirective,
-	state: PreprocessorState,
-): void {
-	if (claimingResolver(state.includeResolvers, directive.target)) {
-		appendResolvedInclude(containingFile, line, directive, state);
-		return;
+type CheckedDirective =
+	| {
+			readonly kind: "resolver" | "rejected";
+			readonly attributes: IncludeAttributes;
+			readonly diagnostics: readonly BookEntryDiagnostic[];
+	  }
+	| {
+			readonly kind: "file";
+			readonly attributes: IncludeAttributes;
+			readonly diagnostics: readonly BookEntryDiagnostic[];
+			readonly includePath: string;
+			readonly selector: ReturnType<typeof selectionSurface>;
+			readonly evidence: IncludeDirectiveEvidence;
+	  };
+
+// 官方读掉的一条 include 指令：照 10 号书「Reader 边界」分类，越界、URI、带属性引用的目标与缺失的非可选文件
+// 都是构建错误；属性 aat 不映射的 include 不进 logical document。
+function checkDirective(
+	directive: ReaderIncludeDirective,
+	documentRoot: string,
+	includeResolvers: readonly IncludeResolver[],
+): CheckedDirective {
+	const parsed = parseReaderIncludeDirective(directive.text);
+	const target = parsed?.target ?? "";
+	const attributes = parseIncludeAttributes(parsed?.attrlist ?? "");
+	const containingFilePath = directive.origin.file;
+	if (claimingResolver(includeResolvers, target)) {
+		return { kind: "resolver", attributes, diagnostics: [] };
 	}
-	const attributes = parseIncludeAttributes(directive.attrlist);
-	state.diagnostics.push(...attributes.diagnostics);
 	if (attributes.classification === "unmapped") {
-		discardRejectedIncludeOutput(containingFile, directive, state);
-		return;
+		return {
+			kind: "rejected",
+			attributes,
+			diagnostics: attributes.diagnostics,
+		};
 	}
-	if (isUriTarget(directive.target) || directive.target.includes("{")) {
+	const boundary = (missing: boolean) =>
 		throwDiagnostic(
 			classifyReaderBoundaryDiagnostic({
-				target: directive.target,
-				attrlist: directive.attrlist,
-				containingFilePath: containingFile.absolutePath,
-				documentRoot: state.documentRoot,
-				missing: false,
+				target,
+				attrlist: parsed?.attrlist ?? "",
+				containingFilePath,
+				documentRoot,
+				missing,
 			}),
 		);
+	if (isUriTarget(target) || target.includes("{")) {
+		boundary(false);
 	}
-
-	const includePath = resolveIncludeTarget(
-		containingFile.absolutePath,
-		directive.target,
-	);
+	const includePath = resolveIncludeTarget(containingFilePath, target);
 	try {
-		relativePathWithinDocumentRoot(state.documentRoot, includePath);
+		relativePathWithinDocumentRoot(documentRoot, includePath);
 	} catch {
-		throwDiagnostic(
-			classifyReaderBoundaryDiagnostic({
-				target: directive.target,
-				attrlist: directive.attrlist,
-				containingFilePath: containingFile.absolutePath,
-				documentRoot: state.documentRoot,
-				missing: false,
-			}),
-		);
+		boundary(false);
 	}
-	if (!existsSync(includePath)) {
-		if (hasOptionalSurface(attributes)) {
-			state.optionalIncludes.push(
-				includeEvidence(containingFile, line.number, directive, attributes.raw),
-			);
-		} else {
-			throwDiagnostic(
-				classifyReaderBoundaryDiagnostic({
-					target: directive.target,
-					attrlist: directive.attrlist,
-					containingFilePath: containingFile.absolutePath,
-					documentRoot: state.documentRoot,
-					missing: true,
-				}),
-			);
-		}
-		return;
+	if (!existsSync(includePath) && !hasOptionalSurface(attributes)) {
+		boundary(true);
 	}
-
-	const targetFile = state.sourceSet.registerFile(includePath);
-	const selector = selectionSurface(attributes);
-	appendPushedInclude(
-		containingFile,
-		line,
-		targetFile,
-		attributes,
-		selector
-			? { selector, selection: mapIncludeSelection(targetFile.text, selector) }
-			: undefined,
-		state,
-	);
-}
-
-// 解析器认领的 include：解析器在官方 Reader 一侧调用过，交回的来源挂在这次推入上。文本是来源中从 startLine 起
-// 的连续整行，当作一次选取与官方输出逐行配对，来源不实时降级（10 号书「宿主登记的 include 解析器」）。
-function appendResolvedInclude(
-	containingFile: SourceFileRecord,
-	line: SourceLine,
-	directive: IncludeDirective,
-	state: PreprocessorState,
-): void {
-	const first = state.officialLines[state.officialIndex];
-	const resolved =
-		first && first.push.depth === state.currentPush.depth + 1
-			? first.push.resolved
-			: undefined;
-	// Reader 没有为它推入（解析器交回空文本）：没有行要登记。
-	if (!resolved || resolved.target !== directive.target) {
-		return;
-	}
-	appendPushedInclude(
-		containingFile,
-		line,
-		state.sourceSet.registerFile(resolved.absolutePath),
-		// 其余属性归解析器解释；这里只用 Reader 推入时照样施加的 indent 与 leveloffset。
-		parseIncludeAttributes(directive.attrlist),
-		{
-			selector: { kind: "resolver", target: directive.target },
-			selection: {
-				ok: true,
-				lines: Array.from(
-					{ length: resolved.lineCount },
-					(_, index) => resolved.startLine + index,
-				),
-			},
-		},
-		state,
-	);
-}
-
-function appendPushedInclude(
-	containingFile: SourceFileRecord,
-	line: SourceLine,
-	targetFile: SourceFileRecord,
-	attributes: IncludeAttributes,
-	selected:
-		| {
-				readonly selector: IncludeSelector;
-				readonly selection: ReturnType<typeof mapIncludeSelection>;
-		  }
-		| undefined,
-	state: PreprocessorState,
-): void {
-	const includePath = targetFile.absolutePath;
-	const leveloffset = hasLeveloffsetSurface(attributes);
-	// 下一条官方行比当前推入深一层，就是这次 include 的推入；没有这样的行，说明官方这次什么也没推入。
-	const parent = state.currentPush;
-	const first = state.officialLines[state.officialIndex];
-	const selection = selected?.selection;
-	// 什么也没推入的 include（选取为空），下一条官方行可能是紧挨着的下一次 include 的推入，深度同样是父层加一：
-	// 选取为空就不认推入，并且这次推入里要有出自被引入文件的行（推入的第一行可能是 leveloffset 补的行，
-	// 游标还记在外层文件上，所以看整次推入）。
-	const candidate =
-		first && first.push.depth === parent.depth + 1 && selection?.ok !== false
-			? first.push
-			: undefined;
-	const own =
-		candidate &&
-		state.officialLines
-			.slice(state.officialIndex, pushEnd(candidate, state))
-			.some(
-				(official) =>
-					official.push.id === candidate.id &&
-					official.cursor.file === includePath,
-			)
-			? candidate
-			: undefined;
-	const end = own ? pushEnd(own, state) : state.officialIndex;
-	state.currentPush = own ?? parent;
-	consumeGeneratedPreludeForInclude(leveloffset, own, state);
-	if (selected) {
-		appendSelectedInclude(
-			targetFile,
-			selected.selector,
-			indentSurface(attributes),
-			state,
-			`${containingFile.relativePath}:${line.number}`,
-			selected.selection,
-			own,
-			leveloffset ? generatedTailStart(end, state) : end,
-		);
-	} else {
-		appendFullFileInclude(targetFile, indentSurface(attributes), state);
-	}
-	// 没有推入就没有 Reader 补的尾行；照旧去吃会把父文件的空行当成补出来的行。
-	if (leveloffset && own) {
-		consumeGeneratedTailForInclude(own, state);
-	}
-	state.currentPush = parent;
-}
-
-// 一次推入在官方行里止于何处：同一次推入的行，以及嵌套在它里面、更深的推入的行。紧挨着的下一次 include
-// 与它同深而 id 不同，就此分界。
-function pushEnd(own: ReaderPush, state: PreprocessorState): number {
-	let index = state.officialIndex;
-	for (; index < state.officialLines.length; index += 1) {
-		const push = state.officialLines[index]?.push;
-		if (!push || (push.id !== own.id && push.depth <= own.depth)) {
-			break;
-		}
-	}
-	return index;
-}
-
-// leveloffset 的推入末尾是 Reader 补的两行：一个空行与 `:leveloffset!:`（或恢复原值的 `:leveloffset: …`）。
-// 它们不是选中的源行，留给 consumeGeneratedTailForInclude。
-function generatedTailStart(end: number, state: PreprocessorState): number {
-	const last = state.officialLines[end - 1];
-	const beforeLast = state.officialLines[end - 2];
-	return last?.text.startsWith(":leveloffset") && beforeLast?.text === ""
-		? end - 2
-		: end;
-}
-
-function throwDiagnostic(diagnostic: BookEntryDiagnostic): never {
-	throw constructionError(
-		diagnostic.code,
-		diagnostic.message,
-		diagnostic.source,
-	);
-}
-
-function includeEvidence(
-	containingFile: SourceFileRecord,
-	sourceLine: number,
-	directive: IncludeDirective,
-	attrlist: string,
-): IncludeDirectiveEvidence {
 	return {
-		absolutePath: containingFile.absolutePath,
-		relativePath: containingFile.relativePath,
-		sourceLine,
-		target: directive.target,
-		attrlist,
+		kind: "file",
+		attributes,
+		diagnostics: attributes.diagnostics,
+		includePath,
+		selector: selectionSurface(attributes),
+		evidence: {
+			absolutePath: containingFilePath,
+			relativePath: relativePathWithinDocumentRoot(
+				documentRoot,
+				containingFilePath,
+			),
+			sourceLine: directive.origin.line,
+			target,
+			attrlist: attributes.raw,
+		},
 	};
 }
 
-function discardRejectedIncludeOutput(
-	containingFile: SourceFileRecord,
-	directive: IncludeDirective,
-	state: PreprocessorState,
-): void {
-	const includePath = resolveIncludeTarget(
-		containingFile.absolutePath,
-		directive.target,
-	);
-	while (state.officialIndex < state.officialLines.length) {
-		const next = state.officialLines[state.officialIndex];
-		if (!next || next.cursor.file !== includePath) {
-			break;
+function lineRecord(
+	line: OfficialReaderLine,
+	push: PushReading,
+	logicalLine: number,
+	sourceSet: ReturnType<typeof createSourceSet>,
+): LogicalLineRecord {
+	if (!line.origin) {
+		// Reader 补出来的行：leveloffset 推入前后的属性行与空行（Reader 的 pushInclude）。
+		if (line.text === "" || line.text.startsWith(":leveloffset")) {
+			return {
+				kind: "generated-control",
+				logicalLine,
+				text: line.text,
+				generatedKind:
+					line.text === ":leveloffset!:"
+						? "leveloffset-pop"
+						: "leveloffset-push",
+			};
 		}
-		state.officialIndex += 1;
-	}
-}
-
-function appendFullFileInclude(
-	targetFile: SourceFileRecord,
-	indent: ReturnType<typeof indentSurface>,
-	state: PreprocessorState,
-): void {
-	const asciidoc = asciidocExtensionPattern.test(targetFile.absolutePath);
-	for (const line of authoredLines(targetFile)) {
-		const directive = asciidoc
-			? parseReaderIncludeDirective(line.text)
-			: undefined;
-		if (directive && !directive.escaped) {
-			appendIncludeDirective(targetFile, line, directive, state);
-			continue;
-		}
-		appendIncludedPhysicalLine(targetFile, line, indent, undefined, state);
-	}
-}
-
-function appendSelectedInclude(
-	targetFile: SourceFileRecord,
-	selector: IncludeSelector,
-	indent: ReturnType<typeof indentSurface>,
-	state: PreprocessorState,
-	includeSite: string,
-	selection: ReturnType<typeof mapIncludeSelection>,
-	own: ReaderPush | undefined,
-	bodyEnd: number,
-): void {
-	if (!selection.ok) {
-		state.diagnostics.push({
-			...selection.diagnostic,
-			message: `Include '${targetFile.relativePath}' at ${includeSite} with ${selectorSurface(selector)} selects no source lines.`,
-		});
-	}
-	// 逐行与官方 Reader 的输出配对，同整份引入一样：选中的行里有 include 时交给 appendIncludeDirective，
-	// 嵌套文件的官方行由它消费。普通行要确认下一条官方行出自这次推入、文本就是这一行，才认它是这一行；
-	// 选中区域里的条件指令（ifdef 等）被官方吃掉时，文本对不上，不会把后一行认成前一行。
-	// Reader 只对 AsciiDoc 文件处理 include 与条件指令（Reader 的 ASCIIDOC_EXTENSIONS）；.py、.md 里字面写着的
-	// include:: 原样输出，不能当嵌套 include 展开。
-	const asciidoc = asciidocExtensionPattern.test(targetFile.absolutePath);
-	for (const sourceLine of selection.ok ? selection.lines : []) {
-		const line = targetFile.lineTable.lines[sourceLine - 1];
-		const directive =
-			asciidoc && line ? parseReaderIncludeDirective(line.text) : undefined;
-		if (line && directive && !directive.escaped) {
-			appendIncludeDirective(targetFile, line, directive, state);
-			continue;
-		}
-		const official = state.officialLines[state.officialIndex];
-		if (
-			!line ||
-			!official ||
-			state.officialIndex >= bodyEnd ||
-			official.push.id !== own?.id ||
-			!sameLine(official.text, line.text, indent)
-		) {
-			degradeRestOfPush(targetFile, selector, includeSite, bodyEnd, state);
-			return;
-		}
-		state.officialIndex += 1;
-		appendIncludedPhysicalLine(
-			targetFile,
-			line,
-			indent,
-			selector,
-			state,
-			official,
-		);
-	}
-	if (state.officialIndex < bodyEnd) {
-		degradeRestOfPush(targetFile, selector, includeSite, bodyEnd, state);
-	}
-}
-
-// 算出的选中行与官方输出对不上时，这次推入余下的行（连同嵌套在里面的推入）不知道各自来自哪里：登记为
-// degraded，坐标保持缺失，而不是逐行硬配——硬配会让这一段之后的每一行都错位（10 号书「选取引入」）。
-function degradeRestOfPush(
-	targetFile: SourceFileRecord,
-	selector: IncludeSelector,
-	includeSite: string,
-	bodyEnd: number,
-	state: PreprocessorState,
-): void {
-	const rest = state.officialLines.slice(state.officialIndex, bodyEnd);
-	state.officialIndex = Math.max(state.officialIndex, bodyEnd);
-	const diagnostic: BookEntryDiagnostic = {
-		level: "warning",
-		code: "origin-map.selection-mismatch",
-		message: `Include '${targetFile.relativePath}' at ${includeSite} with ${selectorSurface(selector)}: the selected source lines do not line up with the official Reader output; ${rest.length} line(s) are left without source coordinates.`,
-	};
-	state.diagnostics.push(diagnostic);
-	for (const line of rest) {
-		state.records.push({
+		return {
 			kind: "degraded",
-			logicalLine: state.records.length + 1,
+			logicalLine,
 			text: line.text,
 			evidence: line.cursor,
-			diagnostic,
-		});
+			diagnostic: {
+				level: "warning",
+				code: "source-coordinate.degraded-line",
+				message:
+					"Official Reader emitted a line without source mapping evidence.",
+			},
+		};
 	}
+	const sourceFile = sourceSet.registerFile(line.origin.file);
+	const origin = {
+		absolutePath: sourceFile.absolutePath,
+		relativePath: sourceFile.relativePath,
+		sourceLine: line.origin.line,
+	};
+	const originText =
+		sourceFile.lineTable.lines[line.origin.line - 1]?.text ?? "";
+	if (push.indent && line.text !== originText) {
+		return {
+			kind: "transformed-source",
+			logicalLine,
+			text: line.text,
+			originText,
+			origin,
+			transform: { kind: "indent", columns: push.indent.columns },
+			columnMap: createIndentOffsetColumnMap({
+				insertedColumns: Math.max(0, push.indent.columns),
+			}),
+		};
+	}
+	if (push.selector) {
+		return {
+			kind: "selected-source",
+			logicalLine,
+			text: line.text,
+			origin,
+			selector: push.selector,
+			columnMap: createIdentityColumnMap(),
+		};
+	}
+	return {
+		kind: "source-preserving",
+		logicalLine,
+		text: line.text,
+		origin,
+		columnMap: createIdentityColumnMap(),
+	};
+}
+
+// 官方交出的行与它的出处那一行源文是同一行：官方读 AsciiDoc 文件时去掉行尾空白，indent 改行首，转义的指令去掉反斜杠。
+function readsAsSource(
+	text: string,
+	originText: string,
+	push: PushReading,
+): boolean {
+	const official = text.trimEnd();
+	const source = originText.trimEnd();
+	return (
+		official === source ||
+		text === originText ||
+		(push.indent !== undefined &&
+			official.trimStart() === source.trimStart()) ||
+		(source.startsWith("\\") && official === source.slice(1))
+	);
+}
+
+function isUnescapedIncludeDirective(text: string): boolean {
+	return parseReaderIncludeDirective(text)?.escaped === false;
+}
+
+type Mismatch = {
+	count: number;
+	readonly diagnostic: {
+		level: "warning";
+		code: "origin-map.selection-mismatch";
+		message: string;
+	};
+	readonly message: (count: number) => string;
+};
+
+// 官方交出的行与出处对不上（宿主的解析器交回的文本不是来源的原文）：这一行没有可信的坐标，登记为 degraded，
+// 每次推入汇总一条 warning（10 号书「宿主登记的 include 解析器」）。
+function mismatchOf(
+	line: OfficialReaderLine,
+	mismatches: Map<number, Mismatch>,
+	documentRoot: string,
+	push: PushReading,
+): Mismatch {
+	const known = mismatches.get(line.push.id);
+	if (known) {
+		known.count += 1;
+		return known;
+	}
+	const directive = line.push.directive;
+	const target = line.origin
+		? relativePathWithinDocumentRoot(documentRoot, line.origin.file)
+		: "?";
+	const site = directive
+		? `${relativePathWithinDocumentRoot(documentRoot, directive.origin.file)}:${directive.origin.line}`
+		: "the entry";
+	const how = push.selector ? ` with ${selectorSurface(push.selector)}` : "";
+	const mismatch: Mismatch = {
+		count: 1,
+		diagnostic: {
+			level: "warning",
+			code: "origin-map.selection-mismatch",
+			message: "",
+		},
+		message: (count) =>
+			`Include '${target}' at ${site}${how}: the selected source lines do not line up with the official Reader output; ${count} line(s) are left without source coordinates.`,
+	};
+	mismatches.set(line.push.id, mismatch);
+	return mismatch;
+}
+
+function degradedRecord(
+	line: OfficialReaderLine,
+	logicalLine: number,
+	mismatch: Mismatch,
+): LogicalLineRecord {
+	return {
+		kind: "degraded",
+		logicalLine,
+		text: line.text,
+		evidence: line.cursor,
+		diagnostic: mismatch.diagnostic,
+	};
 }
 
 function selectorSurface(selector: IncludeSelector): string {
@@ -597,204 +547,12 @@ function selectorSurface(selector: IncludeSelector): string {
 	}
 }
 
-// 官方 Reader 读 AsciiDoc 文件时去掉行尾空白，所以只比到行尾空白之前；indent 改的是行首。
-function sameLine(
-	officialText: string,
-	sourceText: string,
-	indent: ReturnType<typeof indentSurface>,
-): boolean {
-	const official = officialText.trimEnd();
-	const source = sourceText.trimEnd();
-	return indent
-		? official.trimStart() === source.trimStart()
-		: official === source;
-}
-
-function appendPhysicalLine(
-	sourceFile: SourceFileRecord,
-	line: SourceLine,
-	state: PreprocessorState,
-): void {
-	const official = consumeOfficialLine(state);
-	state.records.push({
-		kind: "source-preserving",
-		logicalLine: state.records.length + 1,
-		text: official?.text ?? line.text,
-		origin: {
-			absolutePath: sourceFile.absolutePath,
-			relativePath: sourceFile.relativePath,
-			sourceLine: line.number,
-		},
-		columnMap: createIdentityColumnMap(),
-	});
-}
-
-function appendIncludedPhysicalLine(
-	sourceFile: SourceFileRecord,
-	line: SourceLine,
-	indent: ReturnType<typeof indentSurface>,
-	selector: IncludeSelector | undefined,
-	state: PreprocessorState,
-	official: OfficialReaderLine | undefined = consumeOfficialLine(state),
-): void {
-	const text = official?.text ?? line.text;
-	const origin = {
-		absolutePath: sourceFile.absolutePath,
-		relativePath: sourceFile.relativePath,
-		sourceLine: line.number,
-	};
-	if (indent && text !== line.text) {
-		state.records.push({
-			kind: "transformed-source",
-			logicalLine: state.records.length + 1,
-			text,
-			originText: line.text,
-			origin,
-			transform: { kind: "indent", columns: indent.columns },
-			columnMap: createIndentOffsetColumnMap({
-				insertedColumns: Math.max(0, indent.columns),
-			}),
-		});
-		return;
-	}
-	if (selector) {
-		state.records.push({
-			kind: "selected-source",
-			logicalLine: state.records.length + 1,
-			text,
-			origin,
-			selector,
-			columnMap: createIdentityColumnMap(),
-		});
-		return;
-	}
-	state.records.push({
-		kind: "source-preserving",
-		logicalLine: state.records.length + 1,
-		text,
-		origin,
-		columnMap: createIdentityColumnMap(),
-	});
-}
-
-function appendEscapedIncludeLine(
-	sourceFile: SourceFileRecord,
-	line: SourceLine,
-	state: PreprocessorState,
-): void {
-	const official = consumeEscapedIncludeOfficialLine(state);
-	state.records.push({
-		kind: "source-preserving",
-		logicalLine: state.records.length + 1,
-		text: official?.text ?? line.text.replace(/^(\s*)\\/u, "$1"),
-		origin: {
-			absolutePath: sourceFile.absolutePath,
-			relativePath: sourceFile.relativePath,
-			sourceLine: line.number,
-		},
-		columnMap: createIdentityColumnMap(),
-	});
-}
-
-// leveloffset 的推入开头是 Reader 补的两行：`:leveloffset: …` 与一个空行（Reader 的 pushInclude）。只认这两行，
-// 不按“文件第一个非空行”判停：选取的首行本身可以是空行，被当成补出来的行吃掉，整段就错开一行。
-function consumeGeneratedPreludeForInclude(
-	hasLeveloffset: boolean,
-	own: ReaderPush | undefined,
-	state: PreprocessorState,
-): void {
-	const first = state.officialLines[state.officialIndex];
-	if (
-		!hasLeveloffset ||
-		!own ||
-		first?.push.id !== own.id ||
-		!first.text.startsWith(":leveloffset")
-	) {
-		return;
-	}
-	appendGeneratedControl(consumeOfficialLine(state)?.text ?? "", state);
-	const blank = state.officialLines[state.officialIndex];
-	if (blank?.push.id === own.id && blank.text === "") {
-		appendGeneratedControl(consumeOfficialLine(state)?.text ?? "", state);
-	}
-}
-
-// leveloffset 的推入末尾是 Reader 补的两行：空行与 `:leveloffset!:`（或恢复原值的 `:leveloffset: …`）。两行都进
-// logical document：空行把前一个块与属性行隔开，少了它，属性行会被读成前一个段落的正文，leveloffset 也不再复位。
-function consumeGeneratedTailForInclude(
-	own: ReaderPush,
-	state: PreprocessorState,
-): void {
-	while (state.officialIndex < state.officialLines.length) {
-		const next = state.officialLines[state.officialIndex];
-		if (
-			!next ||
-			next.push.id !== own.id ||
-			!(next.text === "" || next.text.startsWith(":leveloffset"))
-		) {
-			break;
-		}
-		consumeOfficialLine(state);
-		appendGeneratedControl(next.text, state);
-		if (next.text.startsWith(":leveloffset")) {
-			break;
-		}
-	}
-}
-
-function consumeUnmappedOfficialTail(state: PreprocessorState): void {
-	while (state.officialIndex < state.officialLines.length) {
-		const official = consumeOfficialLine(state);
-		if (!official) {
-			break;
-		}
-		if (official.text.startsWith(":leveloffset")) {
-			appendGeneratedControl(official.text, state);
-			continue;
-		}
-		state.records.push({
-			kind: "degraded",
-			logicalLine: state.records.length + 1,
-			text: official.text,
-			evidence: official.cursor,
-			diagnostic: {
-				level: "warning",
-				code: "source-coordinate.degraded-line",
-				message:
-					"Official Reader emitted a line without source mapping evidence.",
-			},
-		});
-	}
-}
-
-function appendGeneratedControl(text: string, state: PreprocessorState): void {
-	state.records.push({
-		kind: "generated-control",
-		logicalLine: state.records.length + 1,
-		text,
-		generatedKind:
-			text === ":leveloffset!:" ? "leveloffset-pop" : "leveloffset-push",
-	});
-}
-
-function consumeOfficialLine(
-	state: PreprocessorState,
-): OfficialReaderLine | undefined {
-	const official = state.officialLines[state.officialIndex];
-	state.officialIndex += 1;
-	return official;
-}
-
-function consumeEscapedIncludeOfficialLine(
-	state: PreprocessorState,
-): OfficialReaderLine | undefined {
-	const first = consumeOfficialLine(state);
-	const second = state.officialLines[state.officialIndex];
-	if (first?.text === "\\" && second?.text.startsWith("include::")) {
-		state.officialIndex += 1;
-		return { ...second, text: second.text };
-	}
-	return first;
+function throwDiagnostic(diagnostic: BookEntryDiagnostic): never {
+	throw constructionError(
+		diagnostic.code,
+		diagnostic.message,
+		diagnostic.source,
+	);
 }
 
 function parseReaderIncludeDirective(
@@ -809,16 +567,6 @@ function parseReaderIncludeDirective(
 		attrlist: match.groups.attrlist ?? "",
 		escaped: match.groups.escape === "\\",
 	};
-}
-
-function authoredLines(sourceFile: SourceFileRecord): readonly SourceLine[] {
-	if (
-		sourceFile.text.endsWith("\n") &&
-		sourceFile.lineTable.lines.at(-1)?.text === ""
-	) {
-		return sourceFile.lineTable.lines.slice(0, -1);
-	}
-	return sourceFile.lineTable.lines;
 }
 
 function authoredTextLines(sourceText: string): readonly string[] {

@@ -94,6 +94,12 @@ export function parseIncludeAttributes(attrlist: string): IncludeAttributes {
 // 一条 include 带了几种选取时，官方只用一种：lines 先于 tag，tag 先于 tags；同一个键写了几次，以最后一次
 // 为准（Reader 读的是属性表，后写的键覆盖先写的）。写了 lines 就用 lines，值为空也一样：一个行号也展开不出来，
 // 官方按整份引入，不再轮到 tag 与 tags（Asciidoctor.js 4.4.0 reader.js 1477 行：`'lines' in parsedAttrs`）。
+// include 选出哪些行的写法：tag、tags 或 lines。选出的是哪些行由官方 Reader 定（出处补丁交出每一行的源行号）。
+export type IncludeLineSelector = Extract<
+	IncludeAttributeSurface,
+	{ kind: "tag" | "tags" | "lines" }
+>;
+
 export function selectionSurface(
 	attributes: IncludeAttributes,
 ):
