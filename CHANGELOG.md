@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
+## 0.8.3 - 2026-12-07
+
+### Changed
+
+- aat bundles its own copy of `@asciidoctor/core` 4.4.0 and no longer installs it as a dependency; `@asciidoctor/core` is a development dependency only, and a copy your project installs is not affected. The bundled copy carries a small patch that records which source lines the official reader consumed for each block, the closing delimiter it recognized, and where every line came from; it does not change how Asciidoctor parses or converts (21 books convert to byte-identical HTML with and without it). The package grows from about 177 kB to about 561 kB. Specified in book 9, chapter 7 「官方读进的范围」 and chapter 11 「带出处的 core」.
+- Block end lines, delimited blocks and list item text ranges now come from what the official reader read instead of aat's own re-implementation of Asciidoctor's reading rules, and book-entry line origins come from the reader's per-line origins instead of pairing aat's own include expansion with the reader output. Projections of 21 real books are identical to 0.8.2 triple for triple; the object model differs only by the fix below.
+
+### Fixed
+
+- `descriptionMetadata` of a heading whose description ends with a nested list now covers the list's last item; it stopped one item short.
+- Book-entry mode no longer shifts lines when an included file or the entry file contains `ifdef::`/`ifndef::`/`ifeval::` blocks: excluded text no longer appears, body text is no longer duplicated, and xrefs are no longer reported twice. Selected includes whose selected region contains a conditional keep exact coordinates instead of degrading.
+- A selected include whose target file starts with another include is no longer reported as selecting no lines, and keeps its selection on the line origins.
+
+### Known limitations
+
+- In book-entry mode, conditionals that depend on attributes set inside the document (a `:flag:` entry in the header or body) are evaluated as if the attribute were unset, unlike a direct Asciidoctor render; attributes passed through the `attributes` option are unaffected. This is a limit of building the logical document before parsing it, and was already the case in 0.8.2. Book 10, chapter 4 「条件指令的已知限制」.
+
 ## 0.8.2 - 2026-12-06
 
 ### Changed
