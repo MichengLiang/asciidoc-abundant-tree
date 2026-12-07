@@ -27,7 +27,7 @@ export type AbundantDocument = {
 
 本书定义的解析器输出使用 `mode: "single-file"`。xref:../10-book-entry-source-mapped-logical-document/book.adoc[书稿入口回源逻辑文档规约] 定义的 book-entry 输入构造要求 `AbundantDocument` 接受 `book-entry` mode，并保持节点、target、occurrence 和 diagnostic 语义不变。
 
-`sourceText` 是可选源文本缓存。该字段服务需要从文档标题或其它顶层对象恢复 raw slice 的消费者。字段缺失表示该文本未随模型携带，不表示源文档没有文本。
+`sourceText` 是可选源文本缓存：single-file 是源文件全文，book-entry 是交给 parser 的 logical text。节与文档标题的 raw 已是各自的标题切片（第 5 章），不必从它恢复；它服务要看整份输入文本的消费者，例如 CLI 输出 logical text。字段缺失表示该文本未随模型携带，不表示源文档没有文本。
 
 === ParserInfo
 

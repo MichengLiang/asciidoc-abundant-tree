@@ -315,6 +315,7 @@ export function originPointKey(relativePath: string, line: number): string {
 	return `${relativePath}\n${line}`;
 }
 
+// 节与文档标题的标题切片在源文件里的那一段（10 号书「Heading Raw」）。
 export function recoverSourceAwareSectionSourceLayer(
 	document: SourceAwareLogicalDocument,
 	logicalHeadingLine: number,
@@ -326,7 +327,7 @@ export function recoverSourceAwareSectionSourceLayer(
 	if (!headingRecord || !hasOrigin(headingRecord)) {
 		return recoveryFailure(
 			"source-coordinate.generated-line",
-			`Section heading line ${logicalHeadingLine} does not have a precise origin.`,
+			`Heading line ${logicalHeadingLine} does not have a precise origin.`,
 			logicalTitleSpan,
 		);
 	}

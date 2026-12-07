@@ -4,6 +4,7 @@ export type Rdf12Options = {
 	readonly documentRoot: string;
 	readonly baseIri?: string;
 	readonly relationPrefixMap?: Record<string, string>;
+	// 只用来算出处的源文摘要（没给 sourceDigest 时取它的 sha256）。标题切片等内容取自 document 的节点，不受它影响。
 	readonly sourceText?: string;
 	readonly sourceDigest?: string;
 };

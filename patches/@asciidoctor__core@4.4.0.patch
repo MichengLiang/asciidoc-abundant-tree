@@ -15,7 +15,7 @@ index a9ec7776524186a460fd62d2ae64ea783e3ca27f..5798628d77ae521301c62ff501453338
        !this._text || this._text.length === 0 ? src : `${this._text}${LF}${src}`
    }
 diff --git a/src/parser.js b/src/parser.js
-index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c706bdbc7fa 100644
+index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b805f256e9 100644
 --- a/src/parser.js
 +++ b/src/parser.js
 @@ -17,7 +17,7 @@ import { Table } from './table.js'
@@ -64,7 +64,21 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
  export class Parser {
    // Prevent instantiation
    constructor() {
-@@ -453,7 +483,16 @@ export class Parser {
+@@ -211,6 +241,13 @@ export class Parser {
+ 
+       if (sourceLocation && document.header) {
+         document.header.sourceLocation = sourceLocation
++        // aat-trace：文档标题之前官方读掉的 metadata 属于文档头，与节同形（标题前写了块标题或 style 时走上面的提前返回，
++        // 那些 metadata 属于第一个块，不在这里取）。
++        document.header.sourceRange = {
++          metadata: takeMetadataLines(blockAttrs),
++          start: null,
++          end: null,
++        }
+       }
+ 
+       if (!atx) document.setAttribute('compat-mode')
+@@ -453,7 +490,16 @@ export class Parser {
      } else {
        document = parent.document
        book = document.doctype === 'book'
@@ -81,7 +95,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
        const title = attributes.title
        attributes = title ? { title } : {}
        currentLevel = section.level
-@@ -642,7 +681,9 @@ export class Parser {
+@@ -642,7 +688,9 @@ export class Parser {
        }
      }
  
@@ -92,7 +106,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
    }
  
    /**
-@@ -676,6 +717,7 @@ export class Parser {
+@@ -676,6 +724,7 @@ export class Parser {
          )
        ) {
          await reader.readLine()
@@ -100,7 +114,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
          if ((await reader.skipBlankLines()) == null) return null
        }
      }
-@@ -687,6 +729,8 @@ export class Parser {
+@@ -687,6 +736,8 @@ export class Parser {
      reader.mark()
      const thisLine = await reader.readLine()
      if (thisLine === undefined) return null
@@ -109,7 +123,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
      const docAttrs = document.attributes
      let style = attributes[1] ?? null
      let block = null,
-@@ -996,6 +1040,8 @@ export class Parser {
+@@ -996,6 +1047,8 @@ export class Parser {
            } else if ('sectids' in docAttrs) {
              await block.precomputeTitle()
              block.id = Section.generateId(block.title, document)
@@ -118,7 +132,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
            }
            block.level = floatLevel
            break
-@@ -1109,6 +1155,9 @@ export class Parser {
+@@ -1109,6 +1162,9 @@ export class Parser {
                while (mapped.length > 0 && mapped[mapped.length - 1] === '')
                  mapped.pop()
              }
@@ -128,7 +142,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
              attributes.style = 'quote'
              const Rdr = Reader
              block = await Parser.buildBlock(
-@@ -1432,7 +1481,16 @@ export class Parser {
+@@ -1432,7 +1488,16 @@ export class Parser {
  
      if (!block) return null
  
@@ -146,7 +160,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
      if (attributes.title != null) {
        const blockTitle = attributes.title
        block.title = blockTitle
-@@ -2033,6 +2091,7 @@ export class Parser {
+@@ -2033,6 +2098,7 @@ export class Parser {
      hasText = true
    ) {
      const buffer = []
@@ -154,7 +168,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
      let continuation = 'inactive'
      let withinNestedList = false
      let detachedContinuation = null
-@@ -2253,6 +2312,7 @@ export class Parser {
+@@ -2253,6 +2319,7 @@ export class Parser {
        }
      }
  
@@ -162,7 +176,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
      return buffer
    }
  
-@@ -2342,6 +2402,8 @@ export class Parser {
+@@ -2342,6 +2409,8 @@ export class Parser {
        // footnotes, etc.).
        await section.precomputeTitle()
        section.id = id = Section.generateId(section.title, document)
@@ -171,7 +185,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c70
      }
  
      if (id && !document.register('refs', [id, section])) {
-@@ -2779,6 +2841,7 @@ export class Parser {
+@@ -2779,6 +2848,7 @@ export class Parser {
        await Parser.parseBlockMetadataLine(reader, document, attributes, options)
      ) {
        await reader.readLine()

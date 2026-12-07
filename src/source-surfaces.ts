@@ -7,7 +7,10 @@ import {
 	sourceAwareDocumentForLineTable,
 } from "./book-entry/source-aware-coordinate";
 import { scanInlineOccurrencesInOfficialBlocks } from "./inline-occurrence-scanner";
-import type { AttributeListReadings } from "./metadata-parser";
+import {
+	type AttributeListReadings,
+	officialMetadata,
+} from "./metadata-parser";
 import type {
 	AnchorOccurrenceNode,
 	HeadingInlineMetadataOccurrenceNode,
@@ -158,6 +161,11 @@ export function projectSourceSurfaces(options: {
 			toolDiagnostics,
 			sourceAwareDocument,
 			documentTitleLine(options.officialDocument),
+			officialMetadata(
+				options.lineTable,
+				options.officialDocument.getHeader?.() ?? {},
+				options.attributeLists,
+			).at(0)?.line,
 		);
 	const sectionByLine = mapSectionScope(
 		blockSurfaces,
@@ -258,6 +266,8 @@ function buildSectionSurfaces(
 	toolDiagnostics: ToolDiagnostic[],
 	sourceAwareDocument: SourceAwareLogicalDocument | undefined,
 	titleLine: number | undefined,
+	// 文档标题前的 metadata（文档头读掉的）从哪一行起；标题切片从这里起，与节相同。
+	titleMetadataStartLine: number | undefined,
 ): {
 	sections: SectionNode[];
 	sectionByBlock: WeakMap<AsciidoctorBlock, SectionNode>;
@@ -328,16 +338,16 @@ function buildSectionSurfaces(
 		if (sourceLine === undefined) {
 			continue;
 		}
-		const recoveredSource = sliceOf(
+		const slice = sliceOf(
 			sourceLine,
 			interval.span.startLine,
 			interval.titleSpan,
 		);
-		if (!recoveredSource.ok) {
-			toolDiagnostics.push(recoveredSource.diagnostic);
+		if (!slice.ok) {
+			toolDiagnostics.push(slice.diagnostic);
 		}
-		const sourceLayer = recoveredSource.ok
-			? recoveredSource.sourceLayer
+		const sourceLayer = slice.ok
+			? slice.sourceLayer
 			: definedObject({
 					line: surface.sourceLine,
 					span: interval.span,
@@ -351,7 +361,7 @@ function buildSectionSurfaces(
 		const sectionLine = sourceLayer.line ?? sourceLine;
 		const sectionSpan = sourceLayer.span ?? interval.span;
 		const titleSpan =
-			sourceAwareDocument && recoveredSource.ok
+			sourceAwareDocument && slice.ok
 				? recoverSourceAwareTitleSpan(sourceAwareDocument, interval.titleSpan)
 				: interval.titleSpan;
 		const metadata = interval.metadata;
@@ -393,7 +403,11 @@ function buildSectionSurfaces(
 	const title =
 		titleLine === undefined
 			? undefined
-			: sliceOf(titleLine, titleLine, spanForLineText(lineTable, titleLine, 1));
+			: sliceOf(
+					titleLine,
+					titleMetadataStartLine ?? titleLine,
+					spanForLineText(lineTable, titleLine, 1),
+				);
 	if (title && !title.ok) {
 		toolDiagnostics.push(title.diagnostic);
 	}

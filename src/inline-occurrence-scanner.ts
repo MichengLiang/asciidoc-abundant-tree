@@ -563,7 +563,7 @@ function addXrefSegment(
 
 const headingMarkerPattern = /^(?:=+|#+)[ \t]+/u;
 
-// 文档标题在加载时就被官方替换了，里面的 xref 同样由官方认。标题行取官方读文档头时记下的位置（parser-core 的 documentTitleLine）。
+// 文档标题在加载时就被官方替换了，里面的 xref 同样由官方认。标题行取官方读文档头时记下的位置（official-block-utils 的 documentTitleLine）。
 function addDocumentTitleSegment(
 	collected: Collected,
 	document: AsciidoctorBlock,

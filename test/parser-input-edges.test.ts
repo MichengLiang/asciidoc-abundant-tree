@@ -189,6 +189,19 @@ describe("parser input edges", () => {
 		expect(document.title?.source?.span).toEqual({ startLine: 1, endLine: 4 });
 	});
 
+	it("starts the document title slice at the metadata written before the title", async () => {
+		const path = writeFixture(
+			"title-metadata-slice.adoc",
+			"// 开头的注释\n[#quick-ref]\n= 速查\n\n导言。\n\n== 节\n",
+		);
+
+		const document = await parseAbundantTree({ sourcePath: path });
+
+		// 与节相同：标题切片从标题头部的 metadata 起（06 号书第 3 章），行注释不是 metadata surface，不算起点。
+		expect(document.title?.source?.line).toBe(3);
+		expect(document.title?.source?.span).toEqual({ startLine: 2, endLine: 6 });
+	});
+
 	it("takes the document title line from the official header, not from line 1", async () => {
 		const path = writeFixture(
 			"title-after-comment.adoc",
