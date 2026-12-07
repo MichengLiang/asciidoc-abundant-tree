@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
+## 0.8.2 - 2026-12-06
+
+### Changed
+
+- The parser runs on `@asciidoctor/core` 4.4.0 (dependency range `^4.4.0`, was `^4.1.1`); `parser.version` reports `4.4.0`. Projections of 21 real books (this repository's bookshelf and five other shelves) are identical to 0.8.1 triple for triple, and the object model differs only in `parser.version`. Projection is about 5–15% faster.
+
+### Fixed
+
+- Selected includes (`lines=`, `tag=`, `tags=`) in book-entry mode follow the Asciidoctor.js 4.4.0 Reader again, so every selected line keeps its source coordinate. A selection that reaches the end of a file ending with a newline no longer includes an extra empty line (asciidoctor.js#1898); a line number that is not a number counts as 0, so `lines=x..3` selects nothing; trailing empty entries are dropped (`lines=1;3;` is lines 1 and 3); and an empty `lines=` is still a selection that includes the whole file, taking precedence over `tag`. `lines=1_0` still selects line 1, as Asciidoctor.js does. Specified in book 10, chapter 4.
+- A callout list's source location comes from Asciidoctor, which reports its first item since 4.2.0 (asciidoctor#4892); aat's own correction is removed. The coordinate corrections for blocks inside Markdown-style quotes and for table cells after line comments stay: upstream closed asciidoctor#4891 and #4893 without changing them. Book 9, chapter 7.
+
 ## 0.8.1 - 2026-11-02
 
 ### Fixed
