@@ -144,16 +144,24 @@ export function createAsciidoctorFileAdapter(): AsciidoctorFileAdapter {
 				const after = readerCursorEvidence(reader.getCursor());
 				// 读完这一行之后的栈就是这一行所在的推入：Reader 在读下一行时才弹出读尽的推入。
 				const stack: readonly object[] = reader.includeStack;
-				const frame = stack.at(-1);
-				if (frame && !pushIds.has(frame)) {
-					pushes += 1;
-					pushIds.set(frame, pushes);
-					// 引起这次推入的是最近读掉的那条指令；在它之前读掉的都没有推入任何行。
-					const directive = pending.pop();
-					if (directive) pushDirectives.set(pushes, directive);
+				// 这次新压进栈的推入，自底向上依次由最近读掉的那几条指令引起：被引入文件的第一行又是 include 时，
+				// 一次 readLine 里会压进几层。更早读掉的指令没有推入任何行。
+				const fresh = stack.filter((pushed) => !pushIds.has(pushed));
+				if (fresh.length > 0) {
+					const causes = pending.splice(
+						Math.max(0, pending.length - fresh.length),
+					);
 					unpushedDirectives.push(...pending);
 					pending = [];
+					const offset = fresh.length - causes.length;
+					fresh.forEach((pushed, index) => {
+						pushes += 1;
+						pushIds.set(pushed, pushes);
+						const cause = causes[index - offset];
+						if (cause) pushDirectives.set(pushes, cause);
+					});
 				}
+				const frame = stack.at(-1);
 				const id = frame ? (pushIds.get(frame) ?? 0) : 0;
 				const resolved = frame ? resolutions.get(frame) : undefined;
 				const directive = pushDirectives.get(id);

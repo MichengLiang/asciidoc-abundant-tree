@@ -164,6 +164,43 @@ describe("book-entry official Reader preprocessor", () => {
 		expect(document.toolDiagnostics).toEqual([]);
 	});
 
+	it("credits a selected include whose first line is another include", async () => {
+		// Reader 在交出第一行内容之前连压两次推入（part.adoc 与它第一行的 inner.adoc）：两次推入各认各的指令，
+		// part.adoc 的选取不能被当成“选不出任何行”。
+		const root = join(fixtureRoot, "nested-first-line");
+		const entryPath = writeFixture(
+			"nested-first-line/book.adoc",
+			"= Book\n\ninclude::part.adoc[lines=1..3]\n",
+		);
+		writeFixture(
+			"nested-first-line/part.adoc",
+			"include::inner.adoc[]\nPart two.\nPart three.\nPart four.\n",
+		);
+		writeFixture("nested-first-line/inner.adoc", "Inner one.\n");
+
+		const document = await preprocessBookEntryWithOfficialReader({
+			adapter: createAsciidoctorFileAdapter(),
+			sourcePath: entryPath,
+			documentRoot: root,
+		});
+
+		expect(document.diagnostics).toEqual([]);
+		expect(
+			document.lines
+				.slice(2)
+				.map((line) => [
+					line.text,
+					line.kind,
+					"origin" in line ? line.origin.relativePath : undefined,
+					"origin" in line ? line.origin.sourceLine : undefined,
+				]),
+		).toEqual([
+			["Inner one.", "source-preserving", "inner.adoc", 1],
+			["Part two.", "selected-source", "part.adoc", 2],
+			["Part three.", "selected-source", "part.adoc", 3],
+		]);
+	});
+
 	it("records tag, tags, and line-range selected source origins", async () => {
 		const entryPath = writeFixture(
 			"selection/book.adoc",

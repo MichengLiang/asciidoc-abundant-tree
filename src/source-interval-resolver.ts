@@ -76,8 +76,6 @@ export function resolveSourceInterval(
 		? descriptionTextOf(surface, lineTable)
 		: undefined;
 	// 合成的容器借的是第一个子块的锚点行，那一行可能是列表项或分隔符：它没有自己的分隔符，也不必核对第一行源文。
-	// 它装着部标题之后、第一节之前的全部内容，结束行交给下面的兜底（下一个兄弟块之前）；不能向子块要——
-	// 没有结束线索的子块（如列表）会反过来向父块要，互相递归。
 	const synthesized = borrowsChildSourceLocation(surface.block);
 	const delimited = delimitedContext
 		? resolveDelimitedBlockSpan(lineTable, blockStartLine, surface)

@@ -34,7 +34,7 @@ Tag 标记行的识别与 Asciidoctor 相同：行中出现 `tag::名称[]` 或 
 
 每一行登记的源行，取自官方 Reader 读这一行时带的出处（09 号书「官方读进的范围」）：官方的选取过滤交出它真正选中的源行号，推入时每一行带着自己的源行号走，实现不另算选取。选中的行里有 include directive 时，它照常递归展开，嵌套文件的行登记嵌套文件的坐标。选中区域里的条件指令由官方 Reader 求值、读掉，不进 logical document，其余的行照样带着准确的出处。选取不出任何行时，产生一条 `origin-map.selection-mismatch` warning，写明哪一处 include 与用的选取写法：作者多半写错了 tag 名或行号。
 
-一行出自哪一处 include，由官方 Reader 的推入判断：include 每展开一次，Reader 就把当时的状态压进 include stack，这一次推入的行，以及嵌套在它里面更深的推入的行，属于这次 include；紧挨着再引入一次（同一个文件也一样）是另一次推入，就此分界。实现给每次推入记下引起它的那条 include directive，据此知道一行用的是哪种选取、是否来自宿主登记的解析器、是否经 `indent` 改过行首。带 `leveloffset` 的推入，前后各有 Reader 补的两行（`:leveloffset: …` 与空行；空行与 `:leveloffset!:`），它们没有出处，登记为 Reader 生成的行。
+一行出自哪一处 include，由官方 Reader 的推入判断：include 每展开一次，Reader 就把当时的状态压进 include stack，这一次推入的行，以及嵌套在它里面更深的推入的行，属于这次 include；紧挨着再引入一次（同一个文件也一样）是另一次推入，就此分界。实现给每次推入记下引起它的那条 include directive：被引入文件的第一行又是 include 时，Reader 在交出第一行内容之前连压几层推入，它们自底向上依次由最近读掉的那几条 directive 引起。实现据此知道一行用的是哪种选取、是否来自宿主登记的解析器、是否经 `indent` 改过行首。带 `leveloffset` 的推入，前后各有 Reader 补的两行（`:leveloffset: …` 与空行；空行与 `:leveloffset!:`），它们没有出处，登记为 Reader 生成的行。
 
 === 宿主登记的 include 解析器
 

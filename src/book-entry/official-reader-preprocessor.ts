@@ -124,8 +124,9 @@ function validateIncludeGraph(
 				}),
 			);
 		}
-		// 被引入的非 AsciiDoc 文件，Reader 不处理其中的指令（见 appendSelectedInclude），里面字面写着的
-		// include:: 不是图的一部分；入口文件不论扩展名都处理。
+		// 被引入的非 AsciiDoc 文件，Reader 不处理其中的指令（10 号书「字面指令行」），里面字面写着的
+		// include:: 不是图的一部分；入口文件不论扩展名都处理。选取引入的目标不在这里递归：选取可能排除其中的
+		// include，官方真正读到的那些在 Reader 推入时检查。
 		if (
 			selectionSurface(attributes) ||
 			!asciidocExtensionPattern.test(includePath)

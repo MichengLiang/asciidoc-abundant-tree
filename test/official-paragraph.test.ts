@@ -50,6 +50,22 @@ describe("paragraph ranges from the patched core", () => {
 	])("reads what Asciidoctor reads inside a list: %s", async (_, text) => {
 		await expectEnd(text, "olist");
 	});
+
+	// 只有段落跳过行注释；verbatim 段落与分隔块按原样读，以 // 开头的行是代码，结尾是这样一行时也算在块里。
+	// 裁判是官方块的源行：隐身段落从锚点行起，分隔块从开始分隔符的下一行起。
+	it.each([
+		["a cloaked source paragraph", "[source,js]\nfoo()\n// 注释\n\n后文", 2],
+		["a cloaked literal paragraph", "[literal]\nfoo\n// 注释\n\n后文", 2],
+		["an unterminated listing", "----\ncode\n// 注释", 2],
+	])("keeps a trailing comment-like line in %s", async (_, text, firstLine) => {
+		const document = await load(text, { sourcemap: true });
+		const [block] = document.getBlocks() as unknown as (AsciidoctorBlock & {
+			getSourceLines: () => string[];
+		})[];
+		expect(block?.sourceRange?.end?.line).toBe(
+			firstLine + (block?.getSourceLines().length ?? 0) - 1,
+		);
+	});
 });
 
 describe("markdown quotes", () => {
