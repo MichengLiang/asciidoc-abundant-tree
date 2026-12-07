@@ -42,9 +42,9 @@ export type SourceInterval = {
 	sourceSpan?: SourceSpan;
 	titleSpan?: SourceSpan;
 	diagnostics: ToolDiagnostic[];
-	// 内容里的行注释（行首 `//`、不是 `///`）是文字。官方按段落读文字时跳过它们（parser.js 1066、1525 行）；
-	// 按分隔符读进的内容不跳过（1531 行），分隔的 verse 块里的 `//` 行是内容；描述的续行按普通方式读、又是缩进的
-	// 段落时也不跳过（1041-1046 行）。复合块的内容再读成块，替换列表是空的，扫描器只扫它的子块，用不到这个标记。
+	// 内容里的行注释（行首 `//`、不是 `///`）是文字。官方按段落读文字时跳过它们（parser.js 1064、1517 行）；
+	// 按分隔符读进的内容不跳过（1523 行），分隔的 verse 块里的 `//` 行是内容；描述的续行按普通方式读、又是缩进的
+	// 段落时也不跳过（1039-1044 行）。复合块的内容再读成块，替换列表是空的，扫描器只扫它的子块，用不到这个标记。
 	// 09 号书「Inline 扫描边界」与「描述的文字」。
 	readsLineComments?: true;
 };
@@ -454,7 +454,7 @@ function lastChildIntervalEnd(
 	return Math.max(startLine, ...childEnds);
 }
 
-// 空气引号（parser.js 1141-1172 行）：官方去掉首行开头与内容末行结尾的 `"`，所以官方的第一行是锚点行去掉开头的引号；
+// 空气引号（parser.js 1136-1164 行）：官方去掉首行开头与内容末行结尾的 `"`，所以官方的第一行是锚点行去掉开头的引号；
 // 内容只有一行时，这一行也是末行，结尾的引号一并去掉。文字恰好以 `"` 开头的 [quote] 隐身段落，官方的第一行与锚点行
 // 整行相同，已在上面认作隐身段落。
 function isAirQuote(
@@ -477,7 +477,7 @@ function isAirQuote(
 	return withoutWhitespace(unquoted) === officialFirstLine;
 }
 
-// markdown 引语（parser.js 1102-1140 行）是官方先读成一个段落、再认出来的，范围就是这个段落，按官方读段落的规则从源行算；
+// markdown 引语（parser.js 1100-1135 行）是官方先读成一个段落、再认出来的，范围就是这个段落，按官方读段落的规则从源行算；
 // 不向子块要结束行：子块是列表时，列表没有自己的结束线索，会反过来向引语要。段落最后一行去掉前缀后以 `-- ` 开头时是出处，
 // 被取走；末尾只有 `>` 的行去掉前缀后是空行。这些行属于引语，不进内容区间。
 function markdownQuoteSpan(
@@ -551,7 +551,7 @@ function contentSpanForContext(
 		};
 	}
 	if (surface.context === "list_item") {
-		// 条目的文字是标记行加紧挨着的续行：官方把续行读成段落，再并进条目的文字（parser.js 1985-2011 行，foldFirst），
+		// 条目的文字是标记行加紧挨着的续行：官方把续行读成段落，再并进条目的文字（parser.js 1979-2005 行，foldFirst），
 		// 并进以后它不再是子块，没有坐标，只能照官方的读法从标记行往下数（09 号书「Inline 扫描边界」）。
 		// 描述列表的术语与描述也是 list_item，读法不同：术语只占术语行；描述的文字在上面另算（descriptionText），
 		// 走到这里的是没有文字的描述，只给官方坐标那一行。

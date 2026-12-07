@@ -78,7 +78,7 @@ describe("markdown quotes", () => {
 
 async function expectParity(text: string, breakAtList: string | false) {
 	const lines = text.split("\n");
-	// 文档的读取器去掉行尾空白（PreprocessorReader 以 normalize 建行，reader.js 953 行）。
+	// 文档的读取器去掉行尾空白（PreprocessorReader 以 normalize 建行，reader.js 1034 行）。
 	const official = await Parser.readParagraphLines(
 		new Reader(lines, null, { normalize: true }),
 		breakAtList,

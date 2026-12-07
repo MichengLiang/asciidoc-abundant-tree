@@ -39,7 +39,7 @@ import {
 } from "./source-lines";
 import type { XrefProbeRegion } from "./xref-recognition";
 
-// 锚点照 Asciidoctor 4.1.1 的 rx.js：ID 首字符是字母、_ 或 :（InlineAnchorScanRx）；[[ 前面是 [ 或 \ 时不是锚点，
+// 锚点照 Asciidoctor 4.4.0 的 rx.js：ID 首字符是字母、_ 或 :（InlineAnchorScanRx）；[[ 前面是 [ 或 \ 时不是锚点，
 // 所以 [[[id]]] 不会读出 ID "[id"。参考文献锚点 [[[id]]] 只在 bibliography 样式的无序列表项开头成立
 // （InlineBiblioAnchorRx，parser.js 建列表项时登记），由 bibliographyAnchorPattern 认。
 const anchorId = String.raw`[\p{Alphabetic}_:][\p{Alphabetic}\p{N}\p{Pc}\-:.]*`;
@@ -462,7 +462,7 @@ function scanTable(collected: Collected, block: AsciidoctorBlock): void {
 
 type TableCell = {
 	getLineNumber?: () => number | undefined;
-	// 4.x 的 Cell#lines 是方法（table.js 616 行），给出单元格文本的行。
+	// 4.x 的 Cell#lines 是方法（table.js 633 行），给出单元格文本的行。
 	lines?: () => string[];
 };
 
@@ -575,7 +575,7 @@ function addDocumentTitleSegment(
 	addXrefSegment(collected, document, true, line, marker[0].length);
 }
 
-// 空气引号与 markdown 引语取走最后一行作出处，在 quote 块上做 normal 替换（parser.js 1119-1166 行），
+// 空气引号与 markdown 引语取走最后一行作出处，在 quote 块上做 normal 替换（parser.js 1117-1162 行），
 // 出处里的 xref 由官方认。出处行在块的范围里、内容区间之外，文字从 `-- ` 之后算起。
 function addAttributionSegment(
 	collected: Collected,

@@ -78,7 +78,12 @@ const selectors = [
 	"lines=",
 	"lines=1;3;",
 	"lines=1_0",
+	"lines=x..3",
+	"lines=2..x",
+	"lines=1;;3",
+	"lines=;",
 	"tag=x,lines=1..2",
+	"lines=,tag=x",
 	"tag=x,tag=y",
 ];
 
@@ -105,7 +110,7 @@ describe("selected include parity with the official Reader", () => {
 					.filter((line) => line.cursor.file === sourcePath)
 					.map((line) => line.text);
 				// 走与预处理器相同的 attrlist 解析：`tags=x,z` 里的逗号先分开属性，官方只拿到 `tags=x`。
-				// 没有选取（如 `lines=`）时官方按整份引入。
+				// 没有选取时官方按整份引入。
 				const selector = selectionSurface(parseIncludeAttributes(surface));
 				const lines = `${source}\n`.split("\n");
 				const mapping = selector

@@ -10,7 +10,7 @@ Metadata surface 附着到紧随其后的 section 或 block。可附着 surface 
 
 元数据附着决定块的 metadata 起点（`metadataStartLine`）、块标题里的行内文字属于哪个块（其中的 xref 因此有所属的块与标题切片），以及标题切片的起点：标题前隔着空行的 attribute list 同样属于这个标题。
 
-Attribute list 怎样拆，由官方定：哪一段是命名属性、名字是什么、哪一段是位置属性，取官方对源文本里方括号内文字的解析：官方读块属性行时调用 `parseAttributes`（`parser.js` 2839 行），解析器照样调用它，只是不开替换（`sub_input`、`sub_result`），所以拆法与名字照官方，值保留作者写下的样子。不用 `extractAttributesFromText`：它会替换单引号里的值，并另行处理第一个位置属性。只有官方认作命名属性的才是命名属性。`[.dish, 难度=中, 葱、姜=多, a.b=1]` 里，`难度` 是命名属性；`葱、姜=多` 与 `a.b=1` 的名字不合 Asciidoctor 的属性名规则（`[\p{Word}][\p{Word}-]*`），官方把它们读成第 3、4 个位置属性，它们不是命名属性，也就不成为字段（06 号书第 2 章「标题头部属性」）。按逗号自己切开 attrlist 会把它们读成命名属性，引号里的逗号也会被切开。
+Attribute list 怎样拆，由官方定：哪一段是命名属性、名字是什么、哪一段是位置属性，取官方对源文本里方括号内文字的解析：官方读块属性行时调用 `parseAttributes`（`parser.js` 2833 行），解析器照样调用它，只是不开替换（`sub_input`、`sub_result`），所以拆法与名字照官方，值保留作者写下的样子。不用 `extractAttributesFromText`：它会替换单引号里的值，并另行处理第一个位置属性。只有官方认作命名属性的才是命名属性。`[.dish, 难度=中, 葱、姜=多, a.b=1]` 里，`难度` 是命名属性；`葱、姜=多` 与 `a.b=1` 的名字不合 Asciidoctor 的属性名规则（`[\p{Word}][\p{Word}-]*`），官方把它们读成第 3、4 个位置属性，它们不是命名属性，也就不成为字段（06 号书第 2 章「标题头部属性」）。按逗号自己切开 attrlist 会把它们读成命名属性，引号里的逗号也会被切开。
 
 位置属性推出的名字另记，不并入命名属性。第一个位置属性的主体是 style（`[preface]` 的 `preface`、`[source,ts]` 的 `source`），style 之后的第二个位置属性是 language（`[source,ts]` 的 `ts`）；它们记在 metadata surface 的 `style`、`language` 上，listing 的语言、raw value object 的格式从这里读。attribute list 的 `attributes` 只装官方认下的命名属性，所以作者没有写下 `style`、`language` 这两个名字时，`attributes` 里没有它们；作者写了 `style=炖`，`attributes` 里就有 `style`。
 
@@ -71,7 +71,7 @@ anchor:id[]
 
 Anchor occurrence 是官方认下、并在源文本里找到位置的行内锚点，与 xref occurrence 同一个原则、同一个机制：官方转换时，每个行内锚点都交给转换器的 `convert_inline_anchor`（type 为 `ref`），解析器的探测转换器把它们按块、按先后记下，扫描器只给候选与位置，两边对齐。候选照 Asciidoctor 的 inline anchor 正则找：ID 的首字符是字母、`_` 或 `:`，其后是字母、数字、连接标点、`-`、`:` 或 `.`；`[[` 前面紧挨着 `[` 或 `\` 时不是 anchor，`anchor:` 前面紧挨着 `\` 时也不是。
 
-不以官方的 refs 目录（`getRefs()`）为准：它不完整。官方只在读段落时登记行内锚点（`parser.js` 1181 行 `catalogInlineAnchors`），单元格只在文字以 `[[` 开头时登记（`table.js` 528 行）；列表项、描述、单元格、块标题里的锚点都不进目录，转换出的 HTML 里却都有 `<a id>`，链接也到得了。反过来，`+++[[三加号]]+++` 进了目录，转换时却按透传原样输出，HTML 里没有这个锚点。作者写透传，意思就是不要解释这段文字；转换结果与此一致，目录不一致。所以 `+++…+++`、`pass:[]` 里的写法都不是 anchor occurrence。
+不以官方的 refs 目录（`getRefs()`）为准：它不完整。官方只在读段落时登记行内锚点（`parser.js` 1173 行 `catalogInlineAnchors`），单元格只在文字以 `[[` 开头时登记（`table.js` 542 行）；列表项、描述、单元格、块标题里的锚点都不进目录，转换出的 HTML 里却都有 `<a id>`，链接也到得了。反过来，`+++[[三加号]]+++` 进了目录，转换时却按透传原样输出，HTML 里没有这个锚点。作者写透传，意思就是不要解释这段文字；转换结果与此一致，目录不一致。所以 `+++…+++`、`pass:[]` 里的写法都不是 anchor occurrence。
 
 单独一行的 `\[[id]]` 是块锚点（Metadata Attachment）：它照旧是一个 anchor occurrence，scope 为 block，但它在不在以所附着的官方块的 ID 为准（官方登记的是这个块），不经 `convert_inline_anchor`。
 

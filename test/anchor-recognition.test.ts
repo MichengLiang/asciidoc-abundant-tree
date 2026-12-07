@@ -4,7 +4,7 @@ import { parseAbundantTree, rdf12 } from "../src/index";
 import { writeFixture } from "./helpers";
 import { aatTerm } from "./rdf12-projection/helpers/graph-matchers";
 
-// 09 号书「Anchor Occurrence」：锚点照 Asciidoctor 4.1.1 rx.js 的 InlineAnchorScanRx 与 InlineBiblioAnchorRx 识别。
+// 09 号书「Anchor Occurrence」：锚点照 Asciidoctor 4.4.0 rx.js 的 InlineAnchorScanRx 与 InlineBiblioAnchorRx 识别。
 const source = [
 	"= Anchors",
 	"",

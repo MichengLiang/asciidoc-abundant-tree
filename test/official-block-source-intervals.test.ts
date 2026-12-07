@@ -329,7 +329,7 @@ describe("quotes written as paragraphs", () => {
 		const document = await parseArticle(`quote-${name}.adoc`, body);
 
 		expect(document.toolDiagnostics).toEqual([]);
-		// 官方取走出处行、在 quote 块上做 normal 替换（parser.js 1159-1166 行），出处里的 xref 也是链接。
+		// 官方取走出处行、在 quote 块上做 normal 替换（parser.js 1154-1162 行），出处里的 xref 也是链接。
 		expect(
 			document.xrefOccurrences.map((xref) => [
 				xref.target,

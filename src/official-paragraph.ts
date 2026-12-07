@@ -2,9 +2,9 @@ import type { LineSpan } from "./model";
 import { officialDelimiter } from "./official-delimiter";
 import { isLineComment, type LineTable, lineText } from "./source-lines";
 
-// 官方读一个段落读到哪一行停（09 号书「官方怎样读段落」）。逐句移植 aat 实际运行的 Asciidoctor.js 4.1.1：
-// Parser.readParagraphLines（packages/core/src/parser.js 3018-3047 行，Compliance.blockTerminatesParagraph 取默认的
-// 开启）与它交给 Reader#readLinesUntil 的段落选项（reader.js 498-531 行）。官方没有导出 Parser，正则照 rx.js 移植。
+// 官方读一个段落读到哪一行停（09 号书「官方怎样读段落」）。逐句移植 aat 实际运行的 Asciidoctor.js 4.4.0：
+// Parser.readParagraphLines（packages/core/src/parser.js 3024-3053 行，Compliance.blockTerminatesParagraph 取默认的
+// 开启）与它交给 Reader#readLinesUntil 的段落选项（reader.js 513-546 行）。官方没有导出 Parser，正则照 rx.js 移植。
 const CC_ALPHA = String.raw`\p{Alphabetic}`;
 const CC_WORD = String.raw`\p{Alphabetic}\p{N}\p{Pc}`;
 // rx.js 229 行
@@ -36,7 +36,7 @@ const AttributeEntryRx = new RegExp(
 
 // startLine 是段落读进的第一行；返回读进的最后一行。官方跳过的行注释不打断段落，也不算读进的行。
 // breakAtList 对应官方在列表里读段落：列表标记行也让段落停下。
-// skipsLineComments 为 false 时行注释是段落的行：普通方式读缩进的段落（parser.js 1041-1046 行）。
+// skipsLineComments 为 false 时行注释是段落的行：普通方式读缩进的段落（parser.js 1039-1044 行）。
 export function paragraphEndLine(
 	lineTable: LineTable,
 	startLine: number,
@@ -57,8 +57,8 @@ export function paragraphEndLine(
 	return last;
 }
 
-// 列表条目的文字读到哪一行：markerLine 是条目的标记行。紧挨着的内容官方以 text_only 读（parser.js 1985-2011 行）：
-// 先读掉块的 metadata，text_only 时只认锚点行、属性列表行与行注释（parseBlockMetadataLine，2798-2880 行；`.标题`
+// 列表条目的文字读到哪一行：markerLine 是条目的标记行。紧挨着的内容官方以 text_only 读（parser.js 1979-2005 行）：
+// 先读掉块的 metadata，text_only 时只认锚点行、属性列表行与行注释（parseBlockMetadataLine，2792-2874 行；`.标题`
 // 此时不是 metadata，是文字），下面的段落在列表里读，再并进条目的文字（foldFirst），metadata 随之丢弃。
 // 紧挨着的不是段落时没有续行，条目的文字只有标记行。
 export function listItemTextEndLine(
@@ -97,7 +97,7 @@ export type DescriptionText = {
 };
 
 // 描述的文字在哪些行（09 号书「描述的文字」）：termLine 是描述所属的最后一个术语的行。
-// 逐句对照官方 Parser.parseListItem（parser.js 1880-2018 行）与 readLinesForListItem（2035-2263 行）。
+// 逐句对照官方 Parser.parseListItem（parser.js 1874-2012 行）与 readLinesForListItem（2029-2257 行）。
 // 紧挨着的那一块是不是段落，官方在 nextBlock 里还要分出 admonition、引语、块宏、分隔线等许多写法；
 // 它们不是段落就不会并掉，作为描述的子块留在官方 AST 里，坐标正是那一行，所以由调用方用 occupied 回答，
 // 不移植 nextBlock 的分支。没有文字时返回 undefined。
@@ -115,12 +115,12 @@ export function descriptionText(
 	const lastLine = lineTable.lines.length;
 	let line = termLine + 1;
 	if (!hasText) {
-		// readLinesForListItem 丢掉没有文字的术语后面的空行（2218 行）。
+		// readLinesForListItem 丢掉没有文字的术语后面的空行（2212 行）。
 		while (line <= lastLine && lineText(lineTable, line).trim() === "") {
 			line += 1;
 		}
 	}
-	// 术语行写了文字时，描述列表不改用 text_only（1994 行），metadata 按普通方式读。
+	// 术语行写了文字时，描述列表不改用 text_only（1988 行），metadata 按普通方式读。
 	while (
 		line <= lastLine &&
 		isDescriptionMetadata(lineText(lineTable, line).trimEnd(), !hasText)

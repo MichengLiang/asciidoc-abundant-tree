@@ -10,7 +10,7 @@
 		"clean": "node tools/adoc-books.mjs clean"
 	},
 	"devDependencies": {
-		"@asciidoctor/core": "^4.1.1",
+		"@asciidoctor/core": "^4.4.0",
 		"asciidoc-abundant-tree": "workspace:*",
 		"asciidoctor-kroki": "^2.0.0"
 	}

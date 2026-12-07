@@ -1,6 +1,6 @@
 // 一行是不是开始分隔符、它能开出哪些 context、闭合行是什么，照 Asciidoctor 自己的认法（09 号书「分隔符与它的闭合」）。
-// 逐句移植 aat 实际运行的 Asciidoctor.js 4.1.1：Parser.isDelimitedBlock（packages/core/src/parser.js 3056-3098 行，
-// Compliance.markdownSyntax 取默认的开启）与 DELIMITED_BLOCKS（constants.js 269-300 行）。官方没有导出 Parser。
+// 逐句移植 aat 实际运行的 Asciidoctor.js 4.4.0：Parser.isDelimitedBlock（packages/core/src/parser.js 3062-3104 行，
+// Compliance.markdownSyntax 取默认的开启）与 DELIMITED_BLOCKS（constants.js 266-297 行）。官方没有导出 Parser。
 const DELIMITED_BLOCKS: Readonly<
 	Record<string, readonly [context: string, masq: ReadonlySet<string>]>
 > = {
@@ -105,7 +105,7 @@ export function officialDelimiter(line: string): OfficialDelimiter | undefined {
 }
 
 // 块的 context 是分隔符自己的，或是作者用样式让它伪装成的（DELIMITED_BLOCKS 的 masq）。fenced code 在官方建块时
-// 落成带 source 样式的 listing（parser.js 1226 行起的 fenced_code 一支）。
+// 落成带 source 样式的 listing（parser.js 1218 行起的 fenced_code 一支）。
 export function delimiterOpens(
 	delimiter: OfficialDelimiter,
 	context: string | undefined,

@@ -235,7 +235,7 @@ export type AttributeExpansionRequest = {
 	readonly text: string;
 };
 
-// 键是去掉扩展名、相对入口文档目录的路径；值 true 表示整份引入，null 表示只引入了一部分（reader.js 918-926 行）。
+// 键是去掉扩展名、相对入口文档目录的路径；值 true 表示整份引入，null 表示只引入了一部分（reader.js 999-1007 行）。
 export type OfficialIncludes = Readonly<Record<string, boolean | null>>;
 
 export function createAsciidoctorAdapter(
@@ -252,7 +252,7 @@ export function createAsciidoctorAdapter(
 				extension_registry: extensionRegistry,
 				converter: probing.converter,
 				// 先不解析：表要在解析之前交回，官方在解析时已经替换了标题、列表条目等文字里的 xref（document.js
-				// 1840-1890 行）。探针转换器随加载交出，解析时照样接得住这些 xref。
+				// 1946-1999 行）。探针转换器随加载交出，解析时照样接得住这些 xref。
 				parse: false,
 				...(sourcePath !== undefined
 					? { attributes: { docname: docnameOf(sourcePath) } }
@@ -283,9 +283,9 @@ function docnameOf(sourcePath: string): string {
 }
 
 // 官方 refs 目录里这个 ID 登记成了什么（09 号书第 8 章 Anchor Occurrence）。两种锚点不经 convert_inline_anchor 认定，
-// 按登记判：块锚点（单独一行的 [[id]]）与节标题末尾的 [[id]] 是所附着块的 ID，官方登记的是这个块（parser.js 1459 行
-// 登记块，2353 行登记节；节标题末尾的锚点由 InlineSectionAnchorRx 摘下）；参考文献条目由 catalogInlineBiblioAnchor
-// （1753 行）在读列表项时登记为 type 为 bibref 的行内锚点。
+// 按登记判：块锚点（单独一行的 [[id]]）与节标题末尾的 [[id]] 是所附着块的 ID，官方登记的是这个块（parser.js 1451 行
+// 登记块，2347 行登记节；节标题末尾的锚点由 InlineSectionAnchorRx 摘下）；参考文献条目由 catalogInlineBiblioAnchor
+// （1745 行）在读列表项时登记为 type 为 bibref 的行内锚点。
 export function officialRefKind(
 	document: AsciidoctorBlock,
 	id: string,
@@ -303,7 +303,7 @@ export function officialRefKind(
 	return type === "ref" || type === "bibref" ? type : undefined;
 }
 
-// 官方读块属性行时调 document.parseAttributes(..., { sub_input, sub_result })（parser.js 2839 行）。这里两个开关都不开：
+// 官方读块属性行时调 document.parseAttributes(..., { sub_input, sub_result })（parser.js 2833 行）。这里两个开关都不开：
 // 拆法与名字照官方的 AttributeList，值保留作者写下的样子（09 号书第 8 章 Metadata Attachment；字段值按源表面值保存）。
 async function readAttributeList(
 	document: AsciidoctorBlock,
@@ -516,7 +516,7 @@ function sentinelIndex(codePoint: number): number | undefined {
 	return undefined;
 }
 
-// 单元格的替换列表不经 getSubstitutions 交出：literal 单元格只做 basic 替换，其余做 normal 替换（table.js 436-451 行）。
+// 单元格的替换列表不经 getSubstitutions 交出：literal 单元格只做 basic 替换，其余做 normal 替换（table.js 450-465 行）。
 function probeSubstitutions(request: {
 	readonly owner: AsciidoctorBlock;
 	readonly title: boolean;
@@ -529,7 +529,7 @@ function probeSubstitutions(request: {
 		return owner.getContentModel?.() === "verbatim" ? undefined : NORMAL_SUBS;
 	}
 	const subs = owner.getSubstitutions?.() ?? [];
-	// 复合块（如 markdown 引语）自己没有替换列表，送来探测的只有它的出处文字，官方用 normal 替换（parser.js 1119-1132 行）。
+	// 复合块（如 markdown 引语）自己没有替换列表，送来探测的只有它的出处文字，官方用 normal 替换（parser.js 1117-1130 行）。
 	if (subs.length === 0) {
 		return NORMAL_SUBS;
 	}

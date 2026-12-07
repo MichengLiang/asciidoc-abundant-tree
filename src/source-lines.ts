@@ -34,7 +34,7 @@ export function lineText(lineTable: LineTable, line: number): string {
 
 const quotedViews = new WeakMap<LineTable, Map<number, LineTable>>();
 
-// markdown 引语里的行，官方每进一层引语去掉一个 `> `，只有 `>` 的行变成空行（parser.js 1103-1107 行）。这个视图给出
+// markdown 引语里的行，官方每进一层引语去掉一个 `> `，只有 `>` 的行变成空行（parser.js 1101-1105 行）。这个视图给出
 // 套在 depth 层引语里的块被官方读到的样子：行号不变，结构判断（分隔符、第一行、段落在哪里断开）都按它做；
 // 列号与 raw 仍取原行。
 export function quotedLineTable(
@@ -69,7 +69,7 @@ export function quotedLineTable(
 	return view;
 }
 
-// 官方的行注释：`//` 开头、但不是 `///`（reader.js 528 行）。
+// 官方的行注释：`//` 开头、但不是 `///`（reader.js 543 行）。
 export function isLineComment(text: string): boolean {
 	return text.startsWith("//") && !text.startsWith("///");
 }

@@ -36,7 +36,7 @@ describe("section style from the official layer", () => {
 		).toEqual([
 			["前言", "preface"],
 			["正文", undefined],
-			// 官方把命名的 style= 同样当节的 style（实测 Asciidoctor.js 4.1.1）。
+			// 官方把命名的 style= 同样当节的 style（实测 Asciidoctor.js 4.4.0）。
 			["红烧肉", "炖"],
 			["附表", "appendix"],
 			["版权页", "colophon"],

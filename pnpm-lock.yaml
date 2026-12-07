@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@asciidoctor/core':
-        specifier: ^4.1.1
-        version: 4.1.1
+        specifier: ^4.4.0
+        version: 4.4.0
       n3:
         specifier: ^2.0.3
         version: 2.0.3
@@ -92,14 +92,14 @@ importers:
   bookshelf:
     devDependencies:
       '@asciidoctor/core':
-        specifier: ^4.1.1
-        version: 4.1.1
+        specifier: ^4.4.0
+        version: 4.4.0
       asciidoc-abundant-tree:
         specifier: workspace:*
         version: link:..
       asciidoctor-kroki:
         specifier: ^2.0.0
-        version: 2.0.0(@asciidoctor/core@4.1.1)
+        version: 2.0.0(@asciidoctor/core@4.4.0)
 
 packages:
 
@@ -110,8 +110,8 @@ packages:
     resolution: {integrity: sha512-GiwTmBFOU1/+UVNqqCGzFJYfBXEytUkiI+iRZ6Qx7KmUVtLm00sYySkfe203C9QtPG11yOz1ZaMek8dT/xnlgg==}
     engines: {node: '>=20'}
 
-  '@asciidoctor/core@4.1.1':
-    resolution: {integrity: sha512-kwynyx6FXXi985Q9tfIPUitZ/2vzISYmcUVVZXkSamwD91I5nL7TJt33HXjnBYwfzugLu36RZuhNA/DB4fogEA==}
+  '@asciidoctor/core@4.4.0':
+    resolution: {integrity: sha512-9jSrCqFABI1rvpN/hcNEJaPxnkdtAmrqsYHxPH7phCjNNQQ3k2PfK21REgtPDPAvrwKB4XtlU5ZfQ7n72jQeqg==}
     engines: {node: '>=20'}
     peerDependencies:
       highlight.js: ^11.0.0
@@ -1836,7 +1836,7 @@ snapshots:
       validate-npm-package-name: 5.0.1
     optional: true
 
-  '@asciidoctor/core@4.1.1': {}
+  '@asciidoctor/core@4.4.0': {}
 
   '@babel/generator@8.0.0-rc.6':
     dependencies:
@@ -2652,9 +2652,9 @@ snapshots:
 
   ansis@4.3.0: {}
 
-  asciidoctor-kroki@2.0.0(@asciidoctor/core@4.1.1):
+  asciidoctor-kroki@2.0.0(@asciidoctor/core@4.4.0):
     dependencies:
-      '@asciidoctor/core': 4.1.1
+      '@asciidoctor/core': 4.4.0
       json5: 2.2.3
       pako: 2.2.0
 

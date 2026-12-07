@@ -33,7 +33,7 @@ export type XrefProbeRegion = {
 
 // 候选的起点：每个 `xref:` 与 `<<`，连同紧挨在前面的反斜杠。透传、转义、目标的形状都不在这里判断。
 const candidateStartPattern = /\\*(?:xref:|<<)/gu;
-// 候选的结束处照抄官方的 InlineXrefMacroRx（Asciidoctor.js 4.1.1 rx.js 746 行，CC_WORD 见同文件 43 行）：
+// 候选的结束处照抄官方的 InlineXrefMacroRx（Asciidoctor.js 4.4.0 rx.js 746 行，CC_WORD 见同文件 43 行）：
 // 官方在转义了 < 与 > 的文字上匹配，源文本里写的是 << 与 >>。
 const shorthandExtent = /<<([\p{Alphabetic}\p{N}\p{Pc}#/.:{][\s\S]*?)>>/uy;
 const macroExtent =

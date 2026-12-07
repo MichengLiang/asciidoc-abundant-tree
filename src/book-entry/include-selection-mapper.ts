@@ -19,16 +19,15 @@ export type SelectionMismatchDiagnostic = {
 };
 
 // 选取的行集必须与官方 Reader 为这次 include 推入的行逐行一致，否则坐标只能降级（10 号书「选取引入」）。
-// 所以这里逐句移植 aat 实际运行的 Asciidoctor.js 4.1.1（packages/core/src/reader.js：选取的解析在
-// preprocessIncludeDirective 1379-1417 行，#filterLinesByLinenos 1623 行，#filterLinesByTags 1660 行，
-// #splitDelimitedValue 1853 行），连它与 Ruby 2.0.26 不同的地方一并照搬：文件按 split('\n') 切行，以换行
-// 结尾时末尾多出一个空行，选到文件末尾的选取会带上它；数字用 parseInt，`1_0` 是 1 而不是 Ruby 的 10。
-// 这两处已报给上游（asciidoctor/asciidoctor.js#1898）；上游改成与 Ruby 一致以后，这里要跟着改，否则选取的行集对不上。
+// 所以这里逐句移植 aat 实际运行的 Asciidoctor.js 4.4.0（packages/core/src/reader.js：选取的解析在
+// preprocessIncludeDirective 1474-1512 行，#filterLinesByLinenos 1718 行，#filterLinesByTags 1753 行，
+// #splitDelimitedValue 1948 行），连它与 Ruby 2.0.26 不同的地方一并照搬：行号用 parseInt 读，`1_0` 是 1 而不是
+// Ruby 的 10。上游把这种写法视为未定义行为，不改（asciidoctor/asciidoctor.js#1898）。
 export function mapIncludeSelection(
 	sourceText: string,
 	selector: IncludeLineSelector,
 ): IncludeSelectionMapping {
-	const fileLines = sourceText.split("\n");
+	const fileLines = includeLines(sourceText);
 	const selected =
 		selector.kind === "lines"
 			? selectByLinenos(fileLines, selector.expression)
@@ -46,11 +45,23 @@ export function mapIncludeSelection(
 	return { ok: true, lines: selected };
 }
 
-// 不过滤时官方走整份引入：推入整段内容，先去掉末尾一个换行再切行（reader.js 720 行），末尾没有那个空行。
+// 官方 splitIncludeLines（reader.js 73 行）：以换行结尾的文件，最后的换行结束最后一行，不另起一个空行。
+function includeLines(sourceText: string): string[] {
+	const lines = sourceText.split("\n");
+	if (lines.at(-1) === "") lines.pop();
+	return lines;
+}
+
+// 不过滤时官方走整份引入：推入整段内容，去掉末尾一个换行再切行（reader.js 747 行），与 includeLines 切出的行相同。
 function wholeFile(fileLines: readonly string[]): number[] {
-	const count =
-		fileLines.at(-1) === "" ? fileLines.length - 1 : fileLines.length;
-	return Array.from({ length: count }, (_, index) => index + 1);
+	return Array.from({ length: fileLines.length }, (_, index) => index + 1);
+}
+
+// 官方 toInt（helpers.js 384 行）：照 Ruby 的 to_i，读不出数字时是 0。行号 0 不对应任何行，挡在 remaining 的最前面，
+// 所以 `lines=x..3`、`lines=1;;3` 一行也选不中。
+function toInt(value: string): number {
+	const parsed = Number.parseInt(value, 10);
+	return Number.isNaN(parsed) ? 0 : parsed;
 }
 
 function selectByLinenos(
@@ -61,23 +72,22 @@ function selectByLinenos(
 	for (const ld of splitDelimitedValue(expression)) {
 		if (ld.includes("..")) {
 			const sep = ld.indexOf("..");
-			const from = Number.parseInt(ld.slice(0, sep), 10);
+			const from = toInt(ld.slice(0, sep));
 			const toStr = ld.slice(sep + 2);
-			if (toStr === "" || Number.parseInt(toStr, 10) < 0) {
+			const to = toInt(toStr);
+			if (toStr === "" || to < 0) {
 				wanted.push(from, Number.POSITIVE_INFINITY);
 			} else {
-				const to = Number.parseInt(toStr, 10);
 				for (let i = from; i <= to; i++) wanted.push(i);
 			}
 		} else {
-			wanted.push(Number.parseInt(ld, 10));
+			wanted.push(toInt(ld));
 		}
 	}
 	if (wanted.length === 0) {
-		// 一个行号也没展开出来（如倒序的 3..1）时官方不过滤，按整份引入。
+		// 一个行号也没展开出来（如倒序的 3..1、空的 lines=）时官方不过滤，按整份引入。
 		return wholeFile(fileLines);
 	}
-	// 与官方同一个比较函数：NaN 混在里面时排出的顺序也相同。
 	wanted = [...new Set(wanted)].sort((a, b) => a - b);
 	const remaining = [...wanted];
 	const selected: number[] = [];
@@ -189,7 +199,10 @@ function selectByTags(
 	return selected;
 }
 
-// 官方 #splitDelimitedValue：有逗号按逗号切，否则按分号切；JS 的 split 保留空段（`1;3;` 切出末尾的空串）。
+// 官方 #splitDelimitedValue：有逗号按逗号切，否则按分号切；照 Ruby 的 split 去掉末尾的空段（helpers.js 354 行
+// rubySplit），`1;3;` 切出 1 与 3，中间的空段保留。
 function splitDelimitedValue(value: string): string[] {
-	return value.includes(",") ? value.split(",") : value.split(";");
+	const fields = value.includes(",") ? value.split(",") : value.split(";");
+	while (fields.at(-1) === "") fields.pop();
+	return fields;
 }
