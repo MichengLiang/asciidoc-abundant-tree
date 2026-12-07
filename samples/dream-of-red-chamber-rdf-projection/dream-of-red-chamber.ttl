@@ -1307,7 +1307,7 @@ xref:尤三姐[尤三姐, rel=harasses, weight=0.4]，
     aat:contentEndLine 458;
     aat:contentStartLine 447;
     aat:documentOrder 27;
-    aat:endLine 459;
+    aat:endLine 458;
     aat:headingLevel 1;
     aat:headingLine 445;
     aat:headline "刘姥姥";
@@ -1328,7 +1328,6 @@ xref:尤三姐[尤三姐, rel=harasses, weight=0.4]，
 
 刘姥姥看似粗鄙，实则大智若愚。
 她的存在，是对贾府奢靡生活最辛辣的对照。
-
 """;
     aat:relativePath "samples/dream-of-red-chamber-rdf-projection/dream-of-red-chamber.adoc";
     aat:role "section";

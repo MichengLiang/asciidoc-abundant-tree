@@ -4,6 +4,35 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
+## 0.9.0 - 2026-12-07
+
+### Changed (breaking)
+
+- A section's `span` and `source` in the object model are its heading slice in both parse modes: from the heading's metadata up to where the next heading slice starts, without its subsections. In single-file mode they used to cover the whole section including every subsection, so `source.raw` repeated the text of all children. The whole section is what `children` describes. A section used as a target has its `sourceSpan` follow suit. Specified in book 09, chapter 5, and book 06, chapter 3.
+- In book-entry mode, a section's and a section target's `source.sourceSpan` is the slice's line and column range instead of the heading text (the heading position stays in `titleSpan`), so `raw`, `span` and `sourceSpan` describe the same slice, as book 09 chapter 6 requires.
+- The document title has a real heading slice. In book-entry mode its `raw` in the graph is the entry file's text from the title (or the metadata before it) up to the first section, including the header attributes and include directive lines, instead of a synthesized `= Title` line; its `aat:endLine` changes accordingly and it gains `aat:contentStartLine`/`aat:contentEndLine`. Projections of 21 real books differ from 0.8.3 only in these six triples of the document title node per book.
+- The RDF projection no longer reads the source text or assembles `raw` itself: heading slices come from the tree. The `rdf12` option `sourceText` is used only for the provenance digest. A heading without a slice (a hand-built document) is still projected with its title, level and address, but without `aat:raw`.
+- Single-file mode: a file without a document header (a chapter file starting with `==`) no longer gets a fictitious document heading named after its first section, which pushed every address one level deeper (book 06, chapter 4 forbids it). The last heading's `aat:endLine` no longer counts the empty string after the file's final newline.
+- Block and section metadata lines come from the lines the official reader consumed as metadata, recorded by the bundled core patch, instead of aat scanning backwards from the block and guessing whether a `.Title` across a blank line is a block title. Projections of 21 books are unchanged by this.
+
+### Fixed
+
+- The document title's line comes from where Asciidoctor read the header. A document starting with comments or blank lines no longer reports the title on line 1 with a range covering it, and xrefs in such a title are found on the right line.
+- A section title ending with an anchor (`== Braised pork [[hongshao]]`) no longer keeps `[[hongshao]]` in its headline, and its ID is the author's: the graph uses `aat:addressLabel` instead of `aat:generatedAddressLabel`. The headline is Asciidoctor's unsubstituted title, which also gives two-line (setext) titles their written headline.
+- The document title's heading slice starts at the metadata written before the title (`[#quick-ref]`), as book 06 chapter 3 says for every heading.
+
+### Upgrading
+
+- If you read a section's `span` or `source.raw` from the JSON as the whole section, walk `children` instead, or read the source lines from the section's own slice start to the end of its last descendant. A section's own text (heading, metadata and body before its first subsection) is now exactly `source.raw`.
+- If you located a book-entry heading by `source.sourceSpan`, use `titleSpan` for the heading text.
+- Queries over the graph need no change apart from the document title's `aat:raw`, `aat:endLine` and the new content lines.
+
+### Known limitations
+
+- A custom ID written before the document title (`[#quick-ref]` above `= Title`) is not in the target catalog and is not the title's address label (asciidoc-abundant-tree#035; already the case before).
+- Description list field values are still read from the source by aat's own continuation rules rather than from the official reader's list item range (asciidoc-abundant-tree#034); this waits for the book-entry single-pass redesign, as does the conditional limitation below.
+- In book-entry mode, conditionals that depend on attributes set inside the document are evaluated as if the attribute were unset (unchanged from 0.8.3; book 10, chapter 4 「条件指令的已知限制」).
+
 ## 0.8.3 - 2026-12-07
 
 ### Changed
