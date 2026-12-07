@@ -92,11 +92,11 @@
 		"clean": "rm -rf dist coverage"
 	},
 	"dependencies": {
-		"@asciidoctor/core": "^4.4.0",
 		"n3": "^2.0.3",
 		"parse5": "^8.0.1"
 	},
 	"devDependencies": {
+		"@asciidoctor/core": "4.4.0",
 		"@biomejs/biome": "^2.4.16",
 		"@types/n3": "^1.26.1",
 		"@types/node": "^25.9.1",

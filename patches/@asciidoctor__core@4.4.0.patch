@@ -1,0 +1,342 @@
+diff --git a/src/parser.js b/src/parser.js
+index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..1d96eab4d8237d5cbc442112dd014a23d024c748 100644
+--- a/src/parser.js
++++ b/src/parser.js
+@@ -17,7 +17,7 @@ import { Table } from './table.js'
+ import { Inline } from './inline.js'
+ import { AttributeList } from './attribute_list.js'
+ import { AttributeEntry } from './attribute_entry.js'
+-import { Reader } from './reader.js'
++import { Reader, lineOrigins } from './reader.js'
+ import { Compliance } from './compliance.js'
+ import { basename, intToRoman, romanToInt, toInt } from './helpers.js'
+ import {
+@@ -687,6 +687,8 @@ export class Parser {
+     reader.mark()
+     const thisLine = await reader.readLine()
+     if (thisLine === undefined) return null
++    // aat-trace：锚点行的出处。mark() 在读这一行之前，下一行是 include 指令时游标还在外层文件上。
++    const startOrigin = reader.lastOrigin
+     const docAttrs = document.attributes
+     let style = attributes[1] ?? null
+     let block = null,
+@@ -1109,6 +1111,9 @@ export class Parser {
+               while (mapped.length > 0 && mapped[mapped.length - 1] === '')
+                 mapped.pop()
+             }
++            // aat-trace：去掉前缀不改变行数，只从末尾弹掉了出处行与空行，出处取同长度的前缀。
++            if (lineOrigins.has(lines))
++              lineOrigins.set(mapped, lineOrigins.get(lines).slice(0, mapped.length))
+             attributes.style = 'quote'
+             const Rdr = Reader
+             block = await Parser.buildBlock(
+@@ -1432,7 +1437,11 @@ export class Parser {
+ 
+     if (!block) return null
+ 
+-    if (document.sourcemap) block.sourceLocation = reader.cursorAtMark()
++    if (document.sourcemap) {
++      block.sourceLocation = reader.cursorAtMark()
++      // aat-trace：块从哪一行源文开始、到哪一行结束，取自读取器实际读过的行。
++      block.sourceRange = { start: startOrigin, end: reader.lastContentOrigin }
++    }
+     if (attributes.title != null) {
+       const blockTitle = attributes.title
+       block.title = blockTitle
+diff --git a/src/reader.js b/src/reader.js
+index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca51915fd9 100644
+--- a/src/reader.js
++++ b/src/reader.js
+@@ -58,6 +58,9 @@ import { resolveBrowserIncludePath } from './browser/reader.js'
+ import { fileExists, hasFs, requireFs } from './node_fs.js'
+ 
+ // ── path helpers (no node:path dependency) ───────────────────────────────────
++// aat-trace：一组行的出处 { file, line }[]，按数组身份带外存放，不给官方交出的数组添属性。
++export const lineOrigins = new WeakMap()
++
+ function fsdirname(p) {
+   if (!p) return '.'
+   const idx = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+@@ -273,6 +276,17 @@ export class Reader {
+     if (opts.document) this._document = opts.document
+     this.sourceLines = this._prepareLines(data, opts)
+     this._lines = this.sourceLines.slice().reverse()
++    // aat-trace：每一行的出处 { file, line }，与 _lines 同序（栈顶在末尾）。交给 Reader 的数组带着 origins 时沿用
++    // （官方先读出一段行、再为它新建 Reader：表格、复合分隔块、markdown 引语），否则从游标起顺序编号。
++    this._originStack = (
++      lineOrigins.has(data)
++        ? lineOrigins.get(data).slice(0, this.sourceLines.length)
++        : Array.from({ length: this.sourceLines.length }, (_, i) => ({
++            file: this.file,
++            line: this.lineno + i,
++          }))
++    ).reverse()
++    this._shifted = []
+     this._lookAhead = 0
+     this.processLines = true
+     this._unescapeNextLine = false
+@@ -480,6 +494,8 @@ export class Reader {
+    */
+   async readLinesUntil(options = {}, filter = null) {
+     const result = []
++    const resultOrigins = []
++    lineOrigins.set(result, resultOrigins)
+     let restoreProcessLines = false
+     if (
+       this.processLines &&
+@@ -532,7 +548,10 @@ export class Reader {
+       }
+ 
+       if (shouldBreak) {
+-        if (options.readLastLine || options.read_last_line) result.push(line)
++        if (options.readLastLine || options.read_last_line) {
++          result.push(line)
++          resultOrigins.push(this.lastOrigin)
++        }
+         if (options.preserveLastLine || options.preserve_last_line) {
+           this._unshift(line)
+           lineRestored = true
+@@ -542,6 +561,7 @@ export class Reader {
+ 
+       if (!(skipComments && line.startsWith('//') && !line.startsWith('///'))) {
+         result.push(line)
++        resultOrigins.push(this.lastOrigin)
+         lineRead = true
+       }
+     }
+@@ -590,6 +610,7 @@ export class Reader {
+    * @returns {[string|null, string, string, number]} the mark (file, dir, path and line number).
+    */
+   mark() {
++    this._markShifted = this._shifted.length
+     return (this.#mark = [this.file, this._dir, this.path, this.lineno])
+   }
+ 
+@@ -687,7 +708,16 @@ export class Reader {
+   _shift() {
+     this.lineno++
+     if (this._lookAhead > 0) this._lookAhead--
+-    return this._lines.pop()
++    const line = this._lines.pop()
++    if (line !== undefined) {
++      this._shifted.push({
++        origin: this._originStack.pop() ?? null,
++        blank: line === '',
++        // 预处理指令行由指令处理读掉，不交给解析器：不算块的内容，也不会被退回。
++        directive: this._delivering === false,
++      })
++    }
++    return line
+   }
+ 
+   /**
+@@ -699,6 +729,27 @@ export class Reader {
+     this.lineno--
+     this._lookAhead++
+     this._lines.push(line)
++    this._originStack.push(this.#takeShifted()?.origin ?? null)
++  }
++
++  // aat-trace：退回的是最近交给解析器的那一行；其间被预处理读掉的指令行（peek 时展开的 include）不在退回之列。
++  #takeShifted() {
++    const at = this._shifted.findLastIndex((entry) => !entry.directive)
++    return at < 0 ? undefined : this._shifted.splice(at, 1)[0]
++  }
++
++  /** aat-trace：最近读出的一行的出处。 */
++  get lastOrigin() {
++    return this._shifted.at(-1)?.origin ?? null
++  }
++
++  /** aat-trace：最近读出的非空行的出处。官方为判断块是否结束会多读空行，块的最后一行不算它们。 */
++  get lastContentOrigin() {
++    for (let i = this._shifted.length - 1; i >= 0; i--) {
++      const entry = this._shifted[i]
++      if (!entry.blank && !entry.directive) return entry.origin
++    }
++    return null
+   }
+ 
+   /**
+@@ -710,6 +761,8 @@ export class Reader {
+     this.lineno -= linesToRestore.length
+     this._lookAhead += linesToRestore.length
+     this._lines.push(...linesToRestore.slice().reverse())
++    const restored = linesToRestore.map(() => this.#takeShifted())
++    for (const entry of restored) this._originStack.push(entry?.origin ?? null)
+   }
+ 
+   /**
+@@ -959,12 +1012,18 @@ export class PreprocessorReader extends Reader {
+    * @returns {string|undefined}
+    */
+   _shift() {
+-    if (this._unescapeNextLine) {
+-      this._unescapeNextLine = false
+-      const line = super._shift()
+-      return line.slice(1)
++    // aat-trace：经这里交给解析器的是内容行；预处理指令（include、ifdef……）由指令处理直接 super._shift() 读掉。
++    this._delivering = true
++    try {
++      if (this._unescapeNextLine) {
++        this._unescapeNextLine = false
++        const line = super._shift()
++        return line.slice(1)
++      }
++      return super._shift()
++    } finally {
++      this._delivering = false
+     }
+-    return super._shift()
+   }
+ 
+   /**
+@@ -977,6 +1036,10 @@ export class PreprocessorReader extends Reader {
+    * @returns {this}
+    */
+   pushInclude(data, file = null, path = null, lineno = 1, attributes = {}) {
++    // aat-trace：选取引入时过滤函数记下真正选中的源行号；选取有空隙时它们不是从 lineno 起连续的。
++    const linenos = Array.isArray(data)
++      ? lineOrigins.get(data)?.map((origin) => origin.line)
++      : undefined
+     this.includeStack.push([
+       this._lines,
+       this.file,
+@@ -985,6 +1048,7 @@ export class PreprocessorReader extends Reader {
+       this.lineno,
+       this.#maxdepth,
+       this.processLines,
++      this._originStack,
+     ])
+ 
+     if ((this.file = file)) {
+@@ -1035,6 +1099,10 @@ export class PreprocessorReader extends Reader {
+       indent: attributes.indent,
+       skipFrontMatter: 'skip-front-matter-option' in attributes,
+     })
++    const origins = Array.from({ length: this._lines.length }, (_, i) => ({
++      file: this.file ?? this.path,
++      line: linenos?.[i] ?? lineno + i,
++    }))
+ 
+     if (this._lines.length === 0) {
+       this.#popInclude()
+@@ -1052,8 +1120,10 @@ export class PreprocessorReader extends Reader {
+         setLine,
+       ]
+       this.lineno -= 2
++      this._originStack = [null, null, ...origins.reverse(), null, null]
+     } else {
+       this._lines.reverse()
++      this._originStack = origins.reverse()
+     }
+     this._lookAhead = 0
+     return this
+@@ -1704,6 +1774,7 @@ export class PreprocessorReader extends Reader {
+       this.lineno,
+       this.#maxdepth,
+       this.processLines,
++      this._originStack,
+     ] = this.includeStack.pop()
+     this._lookAhead = 0
+   }
+@@ -1718,6 +1789,8 @@ export class PreprocessorReader extends Reader {
+   #filterLinesByLinenos(fileLines, incLinenos) {
+     const remaining = [...incLinenos]
+     const incLines = []
++    const incOrigins = []
++    lineOrigins.set(incLines, incOrigins)
+     let incOffset = null
+     let selectRemaining = false
+     for (let idx = 0; idx < fileLines.length; idx++) {
+@@ -1729,9 +1802,11 @@ export class PreprocessorReader extends Reader {
+       ) {
+         incOffset ??= incLineno
+         incLines.push(l)
++        incOrigins.push({ file: null, line: incLineno })
+       } else if (remaining[0] === incLineno) {
+         incOffset ??= incLineno
+         incLines.push(l)
++        incOrigins.push({ file: null, line: incLineno })
+         remaining.shift()
+         if (remaining.length === 0) break
+       }
+@@ -1780,6 +1855,8 @@ export class PreprocessorReader extends Reader {
+     }
+ 
+     const incLines = []
++    const incOrigins = []
++    lineOrigins.set(incLines, incOrigins)
+     let incOffset = null
+     const tagStack = []
+     const tagsSelected = new Set()
+@@ -1832,6 +1909,7 @@ export class PreprocessorReader extends Reader {
+       if (select) {
+         incOffset ??= incLineno
+         incLines.push(l)
++        incOrigins.push({ file: null, line: incLineno })
+       }
+     }
+ 
+diff --git a/src/table.js b/src/table.js
+index 7810acfe4261f1152cdcbf2006b819337d4dbcbe..889d46b1744dbd004f19f55efb81f0604aaf7244 100644
+--- a/src/table.js
++++ b/src/table.js
+@@ -14,7 +14,7 @@ import { Inline } from './inline.js'
+ import { applyLogging, Logger, LoggerManager } from './logging.js'
+ import { LF, ATTR_REF_HEAD, BASIC_SUBS, NORMAL_SUBS } from './constants.js'
+ import { BlankLineRx, LeadingInlineAnchorRx } from './rx.js'
+-import { Cursor, PreprocessorReader } from './reader.js'
++import { Cursor, PreprocessorReader, lineOrigins } from './reader.js'
+ 
+ /**
+  * Truncate a float to `precision` decimal places (like Ruby's Float#truncate).
+@@ -397,6 +397,7 @@ class Cell extends AbstractBlock {
+         case 'asciidoc': {
+           asciidoc = true
+           innerDocumentCursor = opts.cursor
++          let innerOrigins = opts.origins
+           cellText = cellText.trimEnd()
+           if (cellText.startsWith(LF)) {
+             let linesAdvanced = 0
+@@ -404,6 +405,7 @@ class Cell extends AbstractBlock {
+               cellText = cellText.slice(1)
+               linesAdvanced++
+             }
++            innerOrigins = innerOrigins?.slice(linesAdvanced)
+             if (
+               innerDocumentCursor &&
+               typeof innerDocumentCursor.advance === 'function'
+@@ -413,6 +415,7 @@ class Cell extends AbstractBlock {
+           } else {
+             cellText = cellText.trimStart()
+           }
++          this._innerOrigins = innerOrigins
+           break
+         }
+         case 'literal':
+@@ -446,6 +449,8 @@ class Cell extends AbstractBlock {
+           cursor: innerDocumentCursor,
+         },
+       }
++      if (this._innerOrigins)
++        lineOrigins.set(this._innerDocSetup.lines, this._innerOrigins)
+       delete parentDoc.attributes.doctitle
+       this._subs = null
+     } else if (literal) {
+@@ -944,9 +949,15 @@ Table.ParserContext = class ParserContext {
+       }
+ 
+       const cursorBeforeMark = this._reader.cursorBeforeMark()
++      // aat-trace：这个单元格的行是上一次 mark 以来读过的行，从 cursorBeforeMark 那一行起。
++      const reader = this._reader
++      const origins = reader._shifted
++        .slice(Math.max(0, (reader._markShifted ?? 1) - 1))
++        .map((entry) => entry.origin)
+       this._reader.mark()
+       const cell = await Table.Cell.create(column, cellText, cellspec, {
+         cursor: cursorBeforeMark,
++        origins,
+       })
+ 
+       if (cell.rowspan && cell.rowspan !== 1) {

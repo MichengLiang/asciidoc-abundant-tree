@@ -2,3 +2,5 @@ packages:
   - "."
   - "bookshelf"
   - "apps/*"
+patchedDependencies:
+  '@asciidoctor/core@4.4.0': patches/@asciidoctor__core@4.4.0.patch
