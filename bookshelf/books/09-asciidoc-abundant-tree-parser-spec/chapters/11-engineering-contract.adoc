@@ -81,7 +81,7 @@ Adapter 只经由 `@asciidoctor/core` 4.x 的公开导出与它自带的类型�
 
 解析器运行在打了出处补丁的 `@asciidoctor/core` 上，补丁交出的字段见第 7 章「官方读进的范围」。
 
-补丁是 `patches/@asciidoctor__core@<版本>.patch`，由 pnpm 的 `patchedDependencies`（`pnpm-workspace.yaml`）在安装时打上，锁文件记下它的哈希。它改 core 的 `src/` 里四个文件：`reader.js` 维护每一行的出处与已读记录，选取过滤交出真正选中的源行号；`parser.js` 在建完块时挂上 `sourceRange`，把出处交给新建的读取器，官方为节与 discrete 标题生成 ID 时记下 `idGenerated`；`table.js` 把出处交给 `a|` 单元格；`list.js` 在 `foldFirst` 时留下 `textSourceRange`。补丁只记录、不改读法：aat 的忠实来自它与书架构建、网页渲染所用的官方 core 读法相同，读法一改，这个根基就没有了。核对办法是把同一批书分别经官方 core 与补丁版 core 转成 HTML，逐字节相同。
+补丁是 `patches/@asciidoctor__core@<版本>.patch`，由 pnpm 的 `patchedDependencies`（`pnpm-workspace.yaml`）在安装时打上，锁文件记下它的哈希。它改 core 的 `src/` 里四个文件：`reader.js` 维护每一行的出处与已读记录，选取过滤交出真正选中的源行号；`parser.js` 记下读块与节之前确认读掉的 metadata 行，在建完块时挂上 `sourceRange`，把出处交给新建的读取器，官方为节与 discrete 标题生成 ID 时记下 `idGenerated`；`table.js` 把出处交给 `a|` 单元格；`list.js` 在 `foldFirst` 时留下 `textSourceRange`。补丁只记录、不改读法：aat 的忠实来自它与书架构建、网页渲染所用的官方 core 读法相同，读法一改，这个根基就没有了。核对办法是把同一批书分别经官方 core 与补丁版 core 转成 HTML，逐字节相同。
 
 改动只有一百多行，一个补丁文件跟着 aat 仓库走，不另开 fork 仓库。上游对行号跟踪的立场是等 AsciiDoc 规范的 ASG 落地时再处理（https://github.com/asciidoctor/asciidoctor/issues/4907[asciidoctor#4907]），不会为下游改，所以补丁是长期的。
 

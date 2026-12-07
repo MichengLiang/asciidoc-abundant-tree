@@ -1,7 +1,7 @@
 import {
 	type AttributeListReadings,
-	collectPrecedingMetadata,
 	type MetadataSurface,
+	officialMetadata,
 } from "./metadata-parser";
 import type { LineSpan, SourceSpan, ToolDiagnostic } from "./model";
 import { descriptionListItemsFromBlock } from "./official-block-utils";
@@ -63,12 +63,7 @@ export function resolveSourceInterval(
 		markdownQuoteDepth(surface.block),
 	);
 	const blockStartLine = surface.sourceLine;
-	const metadata = metadataForSurface(
-		surface,
-		lineTable,
-		blockStartLine,
-		attributeLists,
-	);
+	const metadata = metadataForSurface(surface, lineTable, attributeLists);
 	const startLine = metadata.at(0)?.line ?? blockStartLine;
 	const diagnostics: ToolDiagnostic[] = [];
 	const delimitedContext = isDelimitedContext(surface.context);
@@ -212,19 +207,13 @@ function nextSiblingStartLine(
 	if (next.sourceLine === undefined) {
 		return undefined;
 	}
-	const metadata = collectPrecedingMetadata(
-		lineTable,
-		next.sourceLine,
-		attributeLists,
-		next.block,
-	);
+	const metadata = officialMetadata(lineTable, next.block, attributeLists);
 	return metadata.at(0)?.line ?? next.sourceLine;
 }
 
 function metadataForSurface(
 	surface: OfficialBlockSurface,
 	lineTable: LineTable,
-	blockStartLine: number,
 	attributeLists: AttributeListReadings,
 ): MetadataSurface[] {
 	if (surface.context === "list_item") {
@@ -233,12 +222,7 @@ function metadataForSurface(
 	if (takesParentSourceLocation(surface.block)) {
 		return [];
 	}
-	return collectPrecedingMetadata(
-		lineTable,
-		blockStartLine,
-		attributeLists,
-		surface.block,
-	);
+	return officialMetadata(lineTable, surface.block, attributeLists);
 }
 
 function parentEndLine(

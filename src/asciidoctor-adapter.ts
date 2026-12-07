@@ -48,8 +48,13 @@ export type AsciidoctorBlock = {
 	// 出处补丁：节与 discrete 标题的 ID 是官方按标题生成的，不是作者写的。
 	idGenerated?: true;
 	// 出处补丁（patches/@asciidoctor__core）交出的块范围：读取器实际读进这个块的第一行与最后一行内容行，按行携带
-	// 出处，不受官方游标的取样时机影响。经 nextBlock 建出的块都有；列表项、节与官方合成的块没有。
+	// 出处，不受官方游标的取样时机影响。经 nextBlock 建出的块与节都有；列表项与官方合成的块没有。
 	sourceRange?: {
+		// 官方读这个块之前确认并读掉的元数据行（锚点、属性列表、块标题、行注释、块注释、属性条目），每行带出处与原文。
+		metadata?: {
+			origin: { file: string | null; line: number } | null;
+			text: string;
+		}[];
 		start: { file: string | null; line: number } | null;
 		end: { file: string | null; line: number } | null;
 		// 分隔块：官方在锚点行认下的闭合分隔符（Parser.isDelimitedBlock）；不是分隔块时为 null。

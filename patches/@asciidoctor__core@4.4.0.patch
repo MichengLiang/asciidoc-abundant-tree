@@ -15,7 +15,7 @@ index a9ec7776524186a460fd62d2ae64ea783e3ca27f..5798628d77ae521301c62ff501453338
        !this._text || this._text.length === 0 ? src : `${this._text}${LF}${src}`
    }
 diff --git a/src/parser.js b/src/parser.js
-index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce95444c85c 100644
+index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e512da5771cde88e692b32b93d986c706bdbc7fa 100644
 --- a/src/parser.js
 +++ b/src/parser.js
 @@ -17,7 +17,7 @@ import { Table } from './table.js'
@@ -27,7 +27,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
  import { Compliance } from './compliance.js'
  import { basename, intToRoman, romanToInt, toInt } from './helpers.js'
  import {
-@@ -121,6 +121,19 @@ const TableCellStyles = {
+@@ -121,6 +121,36 @@ const TableCellStyles = {
  
  // ── Parser ────────────────────────────────────────────────────────────────────
  
@@ -44,10 +44,63 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
 +  lineOrigins.set(buffer, origins)
 +}
 +
++// aat-trace：官方确认并读掉的块 metadata 行（锚点、属性列表、块标题、行注释、属性条目），按属性对象带外存放：
++// 属性对象在 nextSection 里原地清空、反复复用，建块时取走。
++const metadataLines = new WeakMap()
++function takeMetadataLines(attributes) {
++  const lines = metadataLines.get(attributes) ?? []
++  metadataLines.delete(attributes)
++  return lines
++}
++// 官方确认是 metadata、刚刚读掉的那一行。
++function recordMetadataLine(reader, attributes) {
++  const read = reader._shifted.at(-1)
++  if (!read) return
++  const lines = metadataLines.get(attributes) ?? []
++  lines.push({ origin: read.origin, text: read.text })
++  metadataLines.set(attributes, lines)
++}
++
  export class Parser {
    // Prevent instantiation
    constructor() {
-@@ -687,6 +700,8 @@ export class Parser {
+@@ -453,7 +483,16 @@ export class Parser {
+     } else {
+       document = parent.document
+       book = document.doctype === 'book'
++      // aat-trace：节的 metadata 是上一层读掉的；标题从读取器的下一行起。
++      const sectionMetadata = takeMetadataLines(attributes)
++      const headingFrom = reader._shifted.length
+       section = await Parser.initializeSection(reader, parent, attributes)
++      section.sourceRange = {
++        metadata: sectionMetadata,
++        start: reader._shifted[headingFrom]?.origin ?? null,
++        // 节到哪里结束是 aat 的约定（一节铺到下一节的 metadata 之前），官方不定。
++        end: null,
++      }
+       const title = attributes.title
+       attributes = title ? { title } : {}
+       currentLevel = section.level
+@@ -642,7 +681,9 @@ export class Parser {
+       }
+     }
+ 
+-    return [section === parent ? null : section, { ...attributes }]
++    const rest = { ...attributes }
++    if (metadataLines.has(attributes)) metadataLines.set(rest, takeMetadataLines(attributes))
++    return [section === parent ? null : section, rest]
+   }
+ 
+   /**
+@@ -676,6 +717,7 @@ export class Parser {
+         )
+       ) {
+         await reader.readLine()
++        recordMetadataLine(reader, attributes)
+         if ((await reader.skipBlankLines()) == null) return null
+       }
+     }
+@@ -687,6 +729,8 @@ export class Parser {
      reader.mark()
      const thisLine = await reader.readLine()
      if (thisLine === undefined) return null
@@ -56,7 +109,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
      const docAttrs = document.attributes
      let style = attributes[1] ?? null
      let block = null,
-@@ -996,6 +1011,8 @@ export class Parser {
+@@ -996,6 +1040,8 @@ export class Parser {
            } else if ('sectids' in docAttrs) {
              await block.precomputeTitle()
              block.id = Section.generateId(block.title, document)
@@ -65,7 +118,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
            }
            block.level = floatLevel
            break
-@@ -1109,6 +1126,9 @@ export class Parser {
+@@ -1109,6 +1155,9 @@ export class Parser {
                while (mapped.length > 0 && mapped[mapped.length - 1] === '')
                  mapped.pop()
              }
@@ -75,7 +128,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
              attributes.style = 'quote'
              const Rdr = Reader
              block = await Parser.buildBlock(
-@@ -1432,7 +1452,15 @@ export class Parser {
+@@ -1432,7 +1481,16 @@ export class Parser {
  
      if (!block) return null
  
@@ -84,6 +137,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
 +      block.sourceLocation = reader.cursorAtMark()
 +      // aat-trace：块从哪一行源文开始、到哪一行结束，取自读取器实际读过的行；分隔块另记官方认下的闭合分隔符。
 +      block.sourceRange = {
++        metadata: takeMetadataLines(attributes),
 +        start: startOrigin,
 +        end: reader.lastContentOrigin,
 +        terminator: delimitedBlock?.terminator ?? null,
@@ -92,7 +146,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
      if (attributes.title != null) {
        const blockTitle = attributes.title
        block.title = blockTitle
-@@ -2033,6 +2061,7 @@ export class Parser {
+@@ -2033,6 +2091,7 @@ export class Parser {
      hasText = true
    ) {
      const buffer = []
@@ -100,7 +154,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
      let continuation = 'inactive'
      let withinNestedList = false
      let detachedContinuation = null
-@@ -2253,6 +2282,7 @@ export class Parser {
+@@ -2253,6 +2312,7 @@ export class Parser {
        }
      }
  
@@ -108,7 +162,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
      return buffer
    }
  
-@@ -2342,6 +2372,8 @@ export class Parser {
+@@ -2342,6 +2402,8 @@ export class Parser {
        // footnotes, etc.).
        await section.precomputeTitle()
        section.id = id = Section.generateId(section.title, document)
@@ -117,6 +171,14 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..fc3a9a370830530d738cb6a52919fce9
      }
  
      if (id && !document.register('refs', [id, section])) {
+@@ -2779,6 +2841,7 @@ export class Parser {
+       await Parser.parseBlockMetadataLine(reader, document, attributes, options)
+     ) {
+       await reader.readLine()
++      recordMetadataLine(reader, attributes)
+       if ((await reader.skipBlankLines()) == null) break
+     }
+     return attributes
 diff --git a/src/reader.js b/src/reader.js
 index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c6cd5264a 100644
 --- a/src/reader.js

@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   '@asciidoctor/core@4.4.0':
-    hash: 541b601de28716268f79303da64d04337652234f57b5d67b74bd327c99282951
+    hash: 2fd8d31a0a1f4dbfc28f893e0cf71c88d51425bcf629d628a0697910b11448d0
     path: patches/@asciidoctor__core@4.4.0.patch
 
 importers:
@@ -22,7 +22,7 @@ importers:
     devDependencies:
       '@asciidoctor/core':
         specifier: 4.4.0
-        version: 4.4.0(patch_hash=541b601de28716268f79303da64d04337652234f57b5d67b74bd327c99282951)
+        version: 4.4.0(patch_hash=2fd8d31a0a1f4dbfc28f893e0cf71c88d51425bcf629d628a0697910b11448d0)
       '@biomejs/biome':
         specifier: ^2.4.16
         version: 2.4.16
@@ -98,13 +98,13 @@ importers:
     devDependencies:
       '@asciidoctor/core':
         specifier: ^4.4.0
-        version: 4.4.0(patch_hash=541b601de28716268f79303da64d04337652234f57b5d67b74bd327c99282951)
+        version: 4.4.0(patch_hash=2fd8d31a0a1f4dbfc28f893e0cf71c88d51425bcf629d628a0697910b11448d0)
       asciidoc-abundant-tree:
         specifier: workspace:*
         version: link:..
       asciidoctor-kroki:
         specifier: ^2.0.0
-        version: 2.0.0(@asciidoctor/core@4.4.0(patch_hash=541b601de28716268f79303da64d04337652234f57b5d67b74bd327c99282951))
+        version: 2.0.0(@asciidoctor/core@4.4.0(patch_hash=2fd8d31a0a1f4dbfc28f893e0cf71c88d51425bcf629d628a0697910b11448d0))
 
 packages:
 
@@ -1841,7 +1841,7 @@ snapshots:
       validate-npm-package-name: 5.0.1
     optional: true
 
-  '@asciidoctor/core@4.4.0(patch_hash=541b601de28716268f79303da64d04337652234f57b5d67b74bd327c99282951)': {}
+  '@asciidoctor/core@4.4.0(patch_hash=2fd8d31a0a1f4dbfc28f893e0cf71c88d51425bcf629d628a0697910b11448d0)': {}
 
   '@babel/generator@8.0.0-rc.6':
     dependencies:
@@ -2657,9 +2657,9 @@ snapshots:
 
   ansis@4.3.0: {}
 
-  asciidoctor-kroki@2.0.0(@asciidoctor/core@4.4.0(patch_hash=541b601de28716268f79303da64d04337652234f57b5d67b74bd327c99282951)):
+  asciidoctor-kroki@2.0.0(@asciidoctor/core@4.4.0(patch_hash=2fd8d31a0a1f4dbfc28f893e0cf71c88d51425bcf629d628a0697910b11448d0)):
     dependencies:
-      '@asciidoctor/core': 4.4.0(patch_hash=541b601de28716268f79303da64d04337652234f57b5d67b74bd327c99282951)
+      '@asciidoctor/core': 4.4.0(patch_hash=2fd8d31a0a1f4dbfc28f893e0cf71c88d51425bcf629d628a0697910b11448d0)
       json5: 2.2.3
       pako: 2.2.0
 

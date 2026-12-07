@@ -14,7 +14,7 @@
 
 该标题切片从 attrlist 行开始。
 
-标题头部 metadata 是紧邻标题行、并归属于该标题的连续 metadata 表面。空行会结束 metadata 归属。属于前一个 block 的 metadata 不进入下一个标题切片起点。
+标题头部 metadata 是官方读这个标题之前确认并读掉的 metadata 表面（解析器规约第 8 章「Metadata Attachment」）：与标题之间隔着空行时照样属于这个标题。属于前一个 block 的 metadata 不进入下一个标题切片起点。
 
 === 终点
 
