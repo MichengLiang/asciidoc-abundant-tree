@@ -1,5 +1,21 @@
+diff --git a/src/list.js b/src/list.js
+index a9ec7776524186a460fd62d2ae64ea783e3ca27f..5798628d77ae521301c62ff501453338ce2ed3c7 100644
+--- a/src/list.js
++++ b/src/list.js
+@@ -200,7 +200,10 @@ export class ListItem extends AbstractBlock {
+ 
+   /** @internal Fold the adjacent paragraph block into the list item text. */
+   foldFirst() {
+-    const src = this.blocks.shift().source
++    const block = this.blocks.shift()
++    // aat-trace：并进条目文字的段落在源文里的范围；并进以后它不再是子块，范围随之丢失。
++    if (block.sourceRange) this.textSourceRange = block.sourceRange
++    const src = block.source
+     this._text =
+       !this._text || this._text.length === 0 ? src : `${this._text}${LF}${src}`
+   }
 diff --git a/src/parser.js b/src/parser.js
-index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..1d96eab4d8237d5cbc442112dd014a23d024c748 100644
+index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..e7eae7d56d807d3f64ef45b325de68b7881743ba 100644
 --- a/src/parser.js
 +++ b/src/parser.js
 @@ -17,7 +17,7 @@ import { Table } from './table.js'
@@ -11,7 +27,27 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..1d96eab4d8237d5cbc442112dd014a23
  import { Compliance } from './compliance.js'
  import { basename, intToRoman, romanToInt, toInt } from './helpers.js'
  import {
-@@ -687,6 +687,8 @@ export class Parser {
+@@ -121,6 +121,19 @@ const TableCellStyles = {
+ 
+ // ── Parser ────────────────────────────────────────────────────────────────────
+ 
++// aat-trace：条目的行是 readLinesForListItem 一行行攒出来的，不经 readLinesUntil，出处要补上。攒进 buffer 的行按读进的先后
++// 出现，是这次读进的行的子序列；续接标记与占位符是合成的，没有出处。
++function traceListItemLines(reader, from, buffer) {
++  const read = reader._shifted.slice(from)
++  let k = 0
++  const origins = buffer.map((line) => {
++    const text = line === ListContinuationString || line === ListContinuationPlaceholder ? LIST_CONTINUATION : line
++    while (k < read.length && read[k].text !== text) k++
++    return k < read.length ? read[k++].origin : null
++  })
++  lineOrigins.set(buffer, origins)
++}
++
+ export class Parser {
+   // Prevent instantiation
+   constructor() {
+@@ -687,6 +700,8 @@ export class Parser {
      reader.mark()
      const thisLine = await reader.readLine()
      if (thisLine === undefined) return null
@@ -20,7 +56,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..1d96eab4d8237d5cbc442112dd014a23
      const docAttrs = document.attributes
      let style = attributes[1] ?? null
      let block = null,
-@@ -1109,6 +1111,9 @@ export class Parser {
+@@ -1109,6 +1124,9 @@ export class Parser {
                while (mapped.length > 0 && mapped[mapped.length - 1] === '')
                  mapped.pop()
              }
@@ -30,21 +66,41 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..1d96eab4d8237d5cbc442112dd014a23
              attributes.style = 'quote'
              const Rdr = Reader
              block = await Parser.buildBlock(
-@@ -1432,7 +1437,11 @@ export class Parser {
+@@ -1432,7 +1450,15 @@ export class Parser {
  
      if (!block) return null
  
 -    if (document.sourcemap) block.sourceLocation = reader.cursorAtMark()
 +    if (document.sourcemap) {
 +      block.sourceLocation = reader.cursorAtMark()
-+      // aat-trace：块从哪一行源文开始、到哪一行结束，取自读取器实际读过的行。
-+      block.sourceRange = { start: startOrigin, end: reader.lastContentOrigin }
++      // aat-trace：块从哪一行源文开始、到哪一行结束，取自读取器实际读过的行；分隔块另记官方认下的闭合分隔符。
++      block.sourceRange = {
++        start: startOrigin,
++        end: reader.lastContentOrigin,
++        terminator: delimitedBlock?.terminator ?? null,
++      }
 +    }
      if (attributes.title != null) {
        const blockTitle = attributes.title
        block.title = blockTitle
+@@ -2033,6 +2059,7 @@ export class Parser {
+     hasText = true
+   ) {
+     const buffer = []
++    const tracedFrom = reader._shifted.length
+     let continuation = 'inactive'
+     let withinNestedList = false
+     let detachedContinuation = null
+@@ -2253,6 +2280,7 @@ export class Parser {
+       }
+     }
+ 
++    traceListItemLines(reader, tracedFrom, buffer)
+     return buffer
+   }
+ 
 diff --git a/src/reader.js b/src/reader.js
-index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca51915fd9 100644
+index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..7eb2e93160669533a6fa1090418ce61f72c81fd9 100644
 --- a/src/reader.js
 +++ b/src/reader.js
 @@ -58,6 +58,9 @@ import { resolveBrowserIncludePath } from './browser/reader.js'
@@ -112,7 +168,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
      return (this.#mark = [this.file, this._dir, this.path, this.lineno])
    }
  
-@@ -687,7 +708,16 @@ export class Reader {
+@@ -687,7 +708,19 @@ export class Reader {
    _shift() {
      this.lineno++
      if (this._lookAhead > 0) this._lookAhead--
@@ -121,7 +177,10 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
 +    if (line !== undefined) {
 +      this._shifted.push({
 +        origin: this._originStack.pop() ?? null,
++        text: line,
 +        blank: line === '',
++        // 行注释被段落读掉却不打断它，不算块的最后一行；分隔块的最后一行是闭合分隔符，缩进的块里没有顶格的 //。
++        comment: line.startsWith('//') && !line.startsWith('///'),
 +        // 预处理指令行由指令处理读掉，不交给解析器：不算块的内容，也不会被退回。
 +        directive: this._delivering === false,
 +      })
@@ -130,7 +189,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
    }
  
    /**
-@@ -699,6 +729,27 @@ export class Reader {
+@@ -699,6 +732,28 @@ export class Reader {
      this.lineno--
      this._lookAhead++
      this._lines.push(line)
@@ -148,17 +207,18 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
 +    return this._shifted.at(-1)?.origin ?? null
 +  }
 +
-+  /** aat-trace：最近读出的非空行的出处。官方为判断块是否结束会多读空行，块的最后一行不算它们。 */
++  /** aat-trace：最近读出的内容行的出处。官方为判断块是否结束会多读空行与行注释，块的最后一行不算它们。 */
 +  get lastContentOrigin() {
 +    for (let i = this._shifted.length - 1; i >= 0; i--) {
 +      const entry = this._shifted[i]
-+      if (!entry.blank && !entry.directive) return entry.origin
++      if (!entry.blank && !entry.comment && !entry.directive)
++        return entry.origin
 +    }
 +    return null
    }
  
    /**
-@@ -710,6 +761,8 @@ export class Reader {
+@@ -710,6 +765,8 @@ export class Reader {
      this.lineno -= linesToRestore.length
      this._lookAhead += linesToRestore.length
      this._lines.push(...linesToRestore.slice().reverse())
@@ -167,7 +227,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
    }
  
    /**
-@@ -959,12 +1012,18 @@ export class PreprocessorReader extends Reader {
+@@ -959,12 +1016,18 @@ export class PreprocessorReader extends Reader {
     * @returns {string|undefined}
     */
    _shift() {
@@ -191,7 +251,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
    }
  
    /**
-@@ -977,6 +1036,10 @@ export class PreprocessorReader extends Reader {
+@@ -977,6 +1040,10 @@ export class PreprocessorReader extends Reader {
     * @returns {this}
     */
    pushInclude(data, file = null, path = null, lineno = 1, attributes = {}) {
@@ -202,7 +262,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
      this.includeStack.push([
        this._lines,
        this.file,
-@@ -985,6 +1048,7 @@ export class PreprocessorReader extends Reader {
+@@ -985,6 +1052,7 @@ export class PreprocessorReader extends Reader {
        this.lineno,
        this.#maxdepth,
        this.processLines,
@@ -210,7 +270,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
      ])
  
      if ((this.file = file)) {
-@@ -1035,6 +1099,10 @@ export class PreprocessorReader extends Reader {
+@@ -1035,6 +1103,10 @@ export class PreprocessorReader extends Reader {
        indent: attributes.indent,
        skipFrontMatter: 'skip-front-matter-option' in attributes,
      })
@@ -221,7 +281,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
  
      if (this._lines.length === 0) {
        this.#popInclude()
-@@ -1052,8 +1120,10 @@ export class PreprocessorReader extends Reader {
+@@ -1052,8 +1124,10 @@ export class PreprocessorReader extends Reader {
          setLine,
        ]
        this.lineno -= 2
@@ -232,7 +292,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
      }
      this._lookAhead = 0
      return this
-@@ -1704,6 +1774,7 @@ export class PreprocessorReader extends Reader {
+@@ -1704,6 +1778,7 @@ export class PreprocessorReader extends Reader {
        this.lineno,
        this.#maxdepth,
        this.processLines,
@@ -240,7 +300,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
      ] = this.includeStack.pop()
      this._lookAhead = 0
    }
-@@ -1718,6 +1789,8 @@ export class PreprocessorReader extends Reader {
+@@ -1718,6 +1793,8 @@ export class PreprocessorReader extends Reader {
    #filterLinesByLinenos(fileLines, incLinenos) {
      const remaining = [...incLinenos]
      const incLines = []
@@ -249,7 +309,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
      let incOffset = null
      let selectRemaining = false
      for (let idx = 0; idx < fileLines.length; idx++) {
-@@ -1729,9 +1802,11 @@ export class PreprocessorReader extends Reader {
+@@ -1729,9 +1806,11 @@ export class PreprocessorReader extends Reader {
        ) {
          incOffset ??= incLineno
          incLines.push(l)
@@ -261,7 +321,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
          remaining.shift()
          if (remaining.length === 0) break
        }
-@@ -1780,6 +1855,8 @@ export class PreprocessorReader extends Reader {
+@@ -1780,6 +1859,8 @@ export class PreprocessorReader extends Reader {
      }
  
      const incLines = []
@@ -270,7 +330,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..249511700701cc599fb022969a17a9ca
      let incOffset = null
      const tagStack = []
      const tagsSelected = new Set()
-@@ -1832,6 +1909,7 @@ export class PreprocessorReader extends Reader {
+@@ -1832,6 +1913,7 @@ export class PreprocessorReader extends Reader {
        if (select) {
          incOffset ??= incLineno
          incLines.push(l)

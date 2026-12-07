@@ -1,8 +1,7 @@
-import { Reader } from "@asciidoctor/core";
+import { load, Reader } from "@asciidoctor/core";
 import { describe, expect, it } from "vitest";
-import { paragraphEndLine } from "../src/official-paragraph";
+import type { AsciidoctorBlock } from "../src/asciidoctor-adapter";
 import { parseAbundantTree } from "../src/parser";
-import { buildLineTable } from "../src/source-lines";
 import { writeFixture } from "./helpers";
 
 // 官方没有导出 Parser；按文件路径取它，正是包入口 src/index.js 用的同一份模块。
@@ -19,13 +18,16 @@ const { Parser } = (await import(
 	};
 };
 
-describe("paragraphEndLine", () => {
+// 段落与列表条目的文字读到哪一行，aat 取出处补丁交出的范围（block.sourceRange、条目的 textSourceRange）。这里拿官方
+// Parser.readParagraphLines 的读法当裁判：升级 @asciidoctor/core、重打补丁以后，补丁给的最后一行仍须是官方读进的最后一行。
+describe("paragraph ranges from the patched core", () => {
 	it.each([
 		["ends at a blank line", "一\n二\n\n三"],
 		["skips line comments without ending", "一\n// 注\n二\n\n三"],
 		["ends before trailing line comments", "一\n二\n// 注\n\n三"],
 		["keeps a block comment delimiter out", "一\n////\n注\n////"],
-		["stops at a list continuation", "一\n+\n----"],
+		// 第一行写长：`一` 下面的 `+` 长度相近，官方会把两行认成 setext 节标题。
+		["stops at a list continuation", "第一行文字\n+\n----"],
 		["stops at a block attribute line", "一\n[source]\n----"],
 		["stops at an anchor line", "一\n[[a]]\n二"],
 		["stops at a delimiter", "一\n----\nx\n----"],
@@ -36,7 +38,7 @@ describe("paragraphEndLine", () => {
 		["ends at a line of only spaces", "一\n   \n二"],
 		["keeps a triple-slash line", "一\n/// 不是注释\n二"],
 	])("reads what Asciidoctor reads outside a list: %s", async (_, text) => {
-		await expectParity(text, false);
+		await expectEnd(text, false);
 	});
 
 	it.each([
@@ -46,7 +48,7 @@ describe("paragraphEndLine", () => {
 		["stops at a description term", "一\n术语:: 解释"],
 		["does not take a comment for a term", "一\n// 注:: 不是术语\n二"],
 	])("reads what Asciidoctor reads inside a list: %s", async (_, text) => {
-		await expectParity(text, "olist");
+		await expectEnd(text, "olist");
 	});
 });
 
@@ -76,7 +78,7 @@ describe("markdown quotes", () => {
 	});
 });
 
-async function expectParity(text: string, breakAtList: string | false) {
+async function expectEnd(text: string, breakAtList: string | false) {
 	const lines = text.split("\n");
 	// 文档的读取器去掉行尾空白（PreprocessorReader 以 normalize 建行，reader.js 1034 行）。
 	const official = await Parser.readParagraphLines(
@@ -84,15 +86,31 @@ async function expectParity(text: string, breakAtList: string | false) {
 		breakAtList,
 		{ skip_line_comments: true },
 	);
-	const endLine = paragraphEndLine(
-		buildLineTable(text),
-		1,
-		breakAtList !== false,
-	);
-	const read = lines
-		.slice(0, endLine)
-		.filter((line) => !(line.startsWith("//") && !line.startsWith("///")));
+	const expected = lastReadLine(lines, official);
+	if (breakAtList === false) {
+		const document = await load(text, { sourcemap: true });
+		const [paragraph] = document.getBlocks() as unknown as AsciidoctorBlock[];
+		expect(paragraph?.sourceRange?.start?.line).toBe(1);
+		expect(paragraph?.sourceRange?.end?.line).toBe(expected);
+		return;
+	}
+	// 在列表里读：紧挨着标记行的内容被读成段落、并进条目的文字。
+	const document = await load(`. 项\n${text}`, { sourcemap: true });
+	const [list] = document.getBlocks() as unknown as {
+		getItems: () => AsciidoctorBlock[];
+	}[];
+	expect(list?.getItems()[0]?.textSourceRange?.end?.line).toBe(expected + 1);
+}
 
-	expect(read).toEqual(official);
-	expect(lines[endLine - 1]).toBe(official.at(-1));
+// 官方读进的行是源行跳过行注释后的一段前缀：按顺序逐行对上，最后对上的那一行就是段落的最后一行。
+function lastReadLine(lines: string[], official: string[]): number {
+	let matched = 0;
+	let last = 0;
+	for (const [index, line] of lines.entries()) {
+		if (matched < official.length && line.trimEnd() === official[matched]) {
+			matched += 1;
+			last = index + 1;
+		}
+	}
+	return last;
 }

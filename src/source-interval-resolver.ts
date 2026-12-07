@@ -6,12 +6,10 @@ import {
 import type { LineSpan, SourceSpan, ToolDiagnostic } from "./model";
 import { descriptionListItemsFromBlock } from "./official-block-utils";
 import type { OfficialBlockSurface } from "./official-block-walker";
-import { delimiterOpens, officialDelimiter } from "./official-delimiter";
 import {
 	type DescriptionText,
 	descriptionText,
 	listItemTextEndLine,
-	paragraphEndLine,
 } from "./official-paragraph";
 import {
 	borrowsChildSourceLocation,
@@ -23,7 +21,6 @@ import type { LineTable } from "./source-lines";
 import {
 	isLineComment,
 	lineText,
-	paragraphLine,
 	quotedLineTable,
 	sourceSpanFromLineSpan,
 	spanForLineText,
@@ -87,17 +84,10 @@ export function resolveSourceInterval(
 		: undefined;
 	const undelimited =
 		delimitedContext && delimited === undefined && !synthesized
-			? resolveUndelimitedBlockSpan(
-					lineTable,
-					sourceTable,
-					blockStartLine,
-					surface,
-					attributeLists,
-				)
+			? resolveUndelimitedBlockSpan(lineTable, blockStartLine, surface)
 			: undefined;
 	const sourceContentSpan = sourceContentSpanForContext(
 		surface,
-		lineTable,
 		blockStartLine,
 	);
 	const nextSiblingStart = nextSiblingStartLine(
@@ -105,15 +95,11 @@ export function resolveSourceInterval(
 		lineTable,
 		attributeLists,
 	);
-	const childEndLine =
-		surface.context === "dlist"
-			? lastChildEndLine(surface, sourceTable, attributeLists)
-			: undefined;
+	// 结束行取官方读进的最后一行内容行（出处补丁）。列表项、节与官方合成的块没有它：列表项与节到下一个兄弟块之前，
+	// 合成的容器装着部标题之后、第一节之前的全部内容；不能向子块要——没有结束线索的子块（如列表项）会反过来向父块要，
+	// 互相递归。
 	const endLine =
-		delimited?.span.endLine ??
-		undelimited?.span.endLine ??
-		sourceContentSpan?.endLine ??
-		childEndLine ??
+		surface.sourceEndLine ??
 		(nextSiblingStart !== undefined ? nextSiblingStart - 1 : undefined) ??
 		parentEndLine(surface, sourceTable, attributeLists) ??
 		lineTable.lines.length;
@@ -146,7 +132,7 @@ export function resolveSourceInterval(
 		undelimited?.contentSpan ??
 		sourceContentSpan ??
 		description?.span ??
-		contentSpanForContext(surface, span, lineTable);
+		contentSpanForContext(surface, span);
 	const sourceSpan = sourceSpanFromLineSpan(sourceTable, span);
 	const titleSpan = titleSpanForSurface(surface, sourceTable);
 	const contentSourceSpan = description
@@ -193,9 +179,7 @@ function descriptionTextOf(
 	if (termLine === undefined) {
 		return undefined;
 	}
-	return descriptionText(lineTable, termLine, (line) =>
-		surface.children.some((child) => child.sourceLine === line),
-	);
+	return descriptionText(lineTable, termLine, surface.block);
 }
 
 // 列号在官方读到的行上算出；markdown 引语里那一行去掉了前缀，加回前缀的长度才是源文的列。
@@ -259,78 +243,6 @@ function metadataForSurface(
 	);
 }
 
-function lastChildEndLine(
-	surface: OfficialBlockSurface,
-	sourceTable: LineTable,
-	attributeLists: AttributeListReadings,
-): number | undefined {
-	const childLines = surface.children
-		.map((child) => enclosedEndLine(child, sourceTable, attributeLists))
-		.filter((line) => line !== undefined);
-	if (childLines.length === 0) {
-		return undefined;
-	}
-	return Math.min(Math.max(...childLines), lastContentLine(sourceTable));
-}
-
-// 一个块从它自己往下读出的结束行（09 号书 05 章 Description List）：容器取后代中最大的。只往下看，不调用
-// resolveSourceInterval——没有结束线索的块（列表、条目）在那里会向父块要结束行，而父块（描述列表）的结束正是这里要算的。
-function enclosedEndLine(
-	surface: OfficialBlockSurface,
-	sourceTable: LineTable,
-	attributeLists: AttributeListReadings,
-): number | undefined {
-	const ends = [
-		surface.sourceLine === undefined
-			? undefined
-			: ownEndLine(surface, sourceTable, surface.sourceLine, attributeLists),
-		...surface.children.map((child) =>
-			enclosedEndLine(child, sourceTable, attributeLists),
-		),
-	].filter((line) => line !== undefined);
-	return ends.length > 0 ? Math.max(...ends) : undefined;
-}
-
-// 块自己的内容读到哪一行，与 resolveSourceInterval 取结束行的前几条线索相同：分隔块到闭合分隔符，隐身段落、段落与
-// admonition 段落到官方读进的最后一行，描述与列表条目到文字的最后一行；都没有时（块宏、分隔线、列表本身）只占锚点行。
-function ownEndLine(
-	surface: OfficialBlockSurface,
-	sourceTable: LineTable,
-	startLine: number,
-	attributeLists: AttributeListReadings,
-): number {
-	const lineTable = quotedLineTable(
-		sourceTable,
-		markdownQuoteDepth(surface.block),
-	);
-	const delimited =
-		isDelimitedContext(surface.context) &&
-		!borrowsChildSourceLocation(surface.block)
-			? (resolveDelimitedBlockSpan(lineTable, startLine, surface) ??
-				resolveUndelimitedBlockSpan(
-					lineTable,
-					sourceTable,
-					startLine,
-					surface,
-					attributeLists,
-				))
-			: undefined;
-	if (delimited) {
-		return delimited.span.endLine;
-	}
-	const paragraph = sourceContentSpanForContext(surface, lineTable, startLine);
-	if (paragraph) {
-		return paragraph.endLine;
-	}
-	if (isDescription(surface)) {
-		return descriptionTextOf(surface, lineTable)?.span.endLine ?? startLine;
-	}
-	if (surface.context === "list_item" && surface.parent?.context !== "dlist") {
-		return listItemTextEndLine(lineTable, startLine);
-	}
-	return startLine;
-}
-
 function parentEndLine(
 	surface: OfficialBlockSurface,
 	lineTable: LineTable,
@@ -348,42 +260,40 @@ function resolveDelimitedBlockSpan(
 	startLine: number,
 	surface: OfficialBlockSurface,
 ): { span: LineSpan; contentSpan: LineSpan } | undefined {
-	// Delimiter matching is intentionally local to an official block anchor.
-	// It must never be promoted back into whole-file structure discovery.
-	const delimiter = officialDelimiter(lineText(lineTable, startLine).trimEnd());
-	if (
-		!delimiter ||
-		!delimiterOpens(delimiter, surface.context, surface.block.getStyle?.())
-	) {
+	// 是不是分隔块、闭合分隔符是什么，取官方在锚点行上的认定（出处补丁的 sourceRange.terminator）。
+	const terminator = surface.block.sourceRange?.terminator;
+	const endLine = surface.sourceEndLine;
+	if (!terminator || endLine === undefined) {
 		return undefined;
 	}
-	for (let line = startLine + 1; line <= lineTable.lines.length; line += 1) {
-		if (lineText(lineTable, line).trimEnd() === delimiter.terminator) {
-			return {
-				span: { startLine, endLine: line },
-				contentSpan: {
-					startLine: startLine + 1,
-					endLine: Math.max(startLine + 1, line - 1),
-				},
-			};
-		}
-	}
-	return undefined;
+	// 结束行是官方读进的最后一行：闭合分隔符；没有闭合时官方读到文件末尾，最后一行是内容。
+	const closed =
+		endLine > startLine &&
+		lineText(lineTable, endLine).trimEnd() === terminator;
+	return {
+		span: { startLine, endLine },
+		contentSpan: {
+			startLine: startLine + 1,
+			endLine: Math.max(startLine + 1, closed ? endLine - 1 : endLine),
+		},
+	};
 }
 
 // 隐身段落、段落写法的引语与官方合成的开放块都不写分隔符（09 号书「隐身段落」「段落写法的引语」「官方合成的块」），
 // 锚点行就是块的第一行源文。锚点行对不上第一行源文时不在这里认领：那是坐标漂移，交给 delimiter-not-found 报出来。
 function resolveUndelimitedBlockSpan(
 	lineTable: LineTable,
-	sourceTable: LineTable,
 	startLine: number,
 	surface: OfficialBlockSurface,
-	attributeLists: AttributeListReadings,
 ): { span: LineSpan; contentSpan: LineSpan } | undefined {
+	const endLine = surface.sourceEndLine;
+	if (endLine === undefined) {
+		return undefined;
+	}
 	const anchorText = lineText(lineTable, startLine);
 	// markdown 引语是按这一行认出来的，子块坐标也从这一行换算，锚点与官方块必然对得上，不再与子块的第一行比。
 	if (isMarkdownQuote(surface.block)) {
-		return markdownQuoteSpan(lineTable, startLine);
+		return markdownQuoteSpan(lineTable, startLine, endLine);
 	}
 	// 只比可见字符：官方会展开 verbatim 块里的 tab，indent 会改行首。
 	const firstLine = firstSourceLine(surface);
@@ -392,66 +302,19 @@ function resolveUndelimitedBlockSpan(
 	}
 	const official = withoutWhitespace(firstLine);
 	if (withoutWhitespace(anchorText) === official) {
-		const span = cloakedParagraphSpan(
-			lineTable,
-			sourceTable,
-			startLine,
-			surface,
-			attributeLists,
-		);
+		const span = { startLine, endLine };
 		return { span, contentSpan: span };
 	}
 	if (isAirQuote(surface, anchorText, official)) {
-		const contentEnd = lastSourceLine(lineTable, startLine, surface.block);
+		// 出处行是官方读进段落的最后一行，取走以后不在内容里。
+		const credit =
+			endLine > startLine && /^-- /u.test(lineText(lineTable, endLine));
 		return {
-			// 出处行是官方读进段落的下一行，取走以后不在块的源行里。
-			span: {
-				startLine,
-				endLine: paragraphLine(lineTable, contentEnd, 2, true),
-			},
-			contentSpan: { startLine, endLine: contentEnd },
+			span: { startLine, endLine },
+			contentSpan: { startLine, endLine: credit ? endLine - 1 : endLine },
 		};
 	}
 	return undefined;
-}
-
-function cloakedParagraphSpan(
-	lineTable: LineTable,
-	sourceTable: LineTable,
-	startLine: number,
-	surface: OfficialBlockSurface,
-	attributeLists: AttributeListReadings,
-): LineSpan {
-	if (surface.children.length > 0) {
-		return {
-			startLine,
-			endLine: lastChildIntervalEnd(
-				sourceTable,
-				startLine,
-				surface,
-				attributeLists,
-			),
-		};
-	}
-	return {
-		startLine,
-		endLine: lastSourceLine(lineTable, startLine, surface.block),
-	};
-}
-
-function lastChildIntervalEnd(
-	sourceTable: LineTable,
-	startLine: number,
-	surface: OfficialBlockSurface,
-	attributeLists: AttributeListReadings,
-): number {
-	const childEnds = surface.children
-		.map(
-			(child) =>
-				resolveSourceInterval(child, sourceTable, attributeLists)?.span.endLine,
-		)
-		.filter((line): line is number => line !== undefined);
-	return Math.max(startLine, ...childEnds);
 }
 
 // 空气引号（parser.js 1136-1164 行）：官方去掉首行开头与内容末行结尾的 `"`，所以官方的第一行是锚点行去掉开头的引号；
@@ -477,14 +340,13 @@ function isAirQuote(
 	return withoutWhitespace(unquoted) === officialFirstLine;
 }
 
-// markdown 引语（parser.js 1100-1135 行）是官方先读成一个段落、再认出来的，范围就是这个段落，按官方读段落的规则从源行算；
-// 不向子块要结束行：子块是列表时，列表没有自己的结束线索，会反过来向引语要。段落最后一行去掉前缀后以 `-- ` 开头时是出处，
-// 被取走；末尾只有 `>` 的行去掉前缀后是空行。这些行属于引语，不进内容区间。
+// markdown 引语（parser.js 1100-1135 行）是官方先读成一个段落、再认出来的，范围就是这个段落。段落最后一行去掉前缀后以
+// `-- ` 开头时是出处，被取走；末尾只有 `>` 的行去掉前缀后是空行。这些行属于引语，不进内容区间。
 function markdownQuoteSpan(
 	lineTable: LineTable,
 	startLine: number,
+	endLine: number,
 ): { span: LineSpan; contentSpan: LineSpan } {
-	const endLine = paragraphEndLine(lineTable, startLine, false);
 	let contentEnd =
 		endLine > startLine &&
 		/^(?:> )?-- /u.test(lineText(lineTable, endLine).trimEnd())
@@ -509,26 +371,6 @@ function withoutWhitespace(text: string): string {
 	return text.replace(/\s+/gu, "");
 }
 
-// 块的最后一行从锚点往下数够官方块的源行数；verbatim 块的源行里留着注释行，不跳。
-function lastSourceLine(
-	lineTable: LineTable,
-	startLine: number,
-	block: OfficialBlockSurface["block"],
-): number {
-	const count = Math.max(
-		1,
-		block.getSourceLines?.().length ??
-			block.getSource?.().split(/\r?\n/u).length ??
-			1,
-	);
-	return paragraphLine(
-		lineTable,
-		startLine,
-		count,
-		block.getContentModel?.() !== "verbatim",
-	);
-}
-
 // 官方把 [partintro] 段落的文本行交给了子段落，合成的开放块自己也没有文本行：第一行源文在第一个子块里。
 function firstSourceLine(surface: OfficialBlockSurface): string | undefined {
 	const own = surface.block.getSourceLines?.()[0];
@@ -542,7 +384,6 @@ function firstSourceLine(surface: OfficialBlockSurface): string | undefined {
 function contentSpanForContext(
 	surface: OfficialBlockSurface,
 	span: LineSpan,
-	lineTable: LineTable,
 ): LineSpan | undefined {
 	if (surface.context === "paragraph") {
 		return {
@@ -561,7 +402,7 @@ function contentSpanForContext(
 			endLine:
 				surface.parent?.context === "dlist"
 					? line
-					: listItemTextEndLine(lineTable, line),
+					: listItemTextEndLine(surface.block, line),
 		};
 	}
 	return undefined;
@@ -569,22 +410,13 @@ function contentSpanForContext(
 
 function sourceContentSpanForContext(
 	surface: OfficialBlockSurface,
-	lineTable: LineTable,
 	startLine: number,
 ): LineSpan | undefined {
 	if (surface.context !== "paragraph" && surface.context !== "admonition") {
 		return undefined;
 	}
-	if (
-		surface.block.getSourceLines === undefined &&
-		surface.block.getSource === undefined
-	) {
-		return undefined;
-	}
-	return {
-		startLine,
-		endLine: lastSourceLine(lineTable, startLine, surface.block),
-	};
+	const endLine = surface.sourceEndLine;
+	return endLine === undefined ? undefined : { startLine, endLine };
 }
 
 function titleSpanForSurface(
@@ -622,14 +454,4 @@ function normalizeLineSpan(span: LineSpan): LineSpan {
 		startLine: span.startLine,
 		endLine: Math.min(span.endLine, Number.MAX_SAFE_INTEGER),
 	};
-}
-
-function lastContentLine(lineTable: LineTable): number {
-	for (let index = lineTable.lines.length - 1; index >= 0; index -= 1) {
-		const line = lineTable.lines[index];
-		if (line && line.text !== "") {
-			return line.number;
-		}
-	}
-	return Math.max(1, lineTable.lines.length);
 }

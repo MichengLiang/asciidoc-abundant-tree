@@ -1,87 +1,21 @@
+import type { AsciidoctorBlock } from "./asciidoctor-adapter";
 import type { LineSpan } from "./model";
-import { officialDelimiter } from "./official-delimiter";
-import { isLineComment, type LineTable, lineText } from "./source-lines";
+import { type LineTable, lineText } from "./source-lines";
 
-// 官方读一个段落读到哪一行停（09 号书「官方怎样读段落」）。逐句移植 aat 实际运行的 Asciidoctor.js 4.4.0：
-// Parser.readParagraphLines（packages/core/src/parser.js 3024-3053 行，Compliance.blockTerminatesParagraph 取默认的
-// 开启）与它交给 Reader#readLinesUntil 的段落选项（reader.js 513-546 行）。官方没有导出 Parser，正则照 rx.js 移植。
-const CC_ALPHA = String.raw`\p{Alphabetic}`;
-const CC_WORD = String.raw`\p{Alphabetic}\p{N}\p{Pc}`;
-// rx.js 229 行
-const BlockAttributeLineRx = new RegExp(
-	String.raw`^\[(?:|[${CC_WORD}.#%{,"'].*|\[(?:|[${CC_ALPHA}_:][${CC_WORD}\-:.]*(?:, *.+)?)\])\]$`,
-	"u",
-);
-// rx.js 306 行
-const AnyListRx =
-	/^(?:[ \t]*(?:-|\*\**|\.\.*|•|\d+\.|[a-zA-Z]\.|[IVXivx]+\))[ \t]|(?!\/\/[^/])[ \t]*[^ \t].*?(?::::{0,2}|;;)(?:$|[ \t])|<(?:\d+|\.)>[ \t])/;
-// rx.js 214、224 行
-const BlockAnchorRx = new RegExp(
-	String.raw`^\[\[(?:|([${CC_ALPHA}_:][${CC_WORD}\-:.]*)(?:, *(.+))?)\]\]$`,
-	"u",
-);
-const BlockAttributeListRx = new RegExp(
-	String.raw`^\[(|[${CC_WORD}.#%{,"'].*)\]$`,
-	"u",
-);
-// rx.js 340 行
+// 列表条目与描述的文字读到哪里，取官方读进的范围（出处补丁）：官方把紧挨着的续行读成段落，再并进条目的文字
+// （parser.js 2016-2021 行，ListItem#foldFirst），补丁在并进时把那个段落的范围留在条目上（textSourceRange）。
+// 紧挨着的是不是段落、metadata 读到哪一行、段落在哪里停，都由官方定，这里不再移植它的读法。
+
+// rx.js 340 行：术语与分隔符照官方 DescriptionListRx 取，术语里可以带不跟空白的 `::`（如 `std::string`）。
 const DescriptionListRx =
 	/^(?!\/\/[^/])[ \t]*([^ \t].*?)(:::{0,2}|;;)(?:$|[ \t]+([\s\S]*)$)/;
-// rx.js 238、177 行
-const BlockTitleRx = /^\.(\.?[^ \t.].*)$/;
-const AttributeEntryRx = new RegExp(
-	String.raw`^:(!?[${CC_WORD}][^:]*):(?:[ \t]+(.*))?$`,
-	"u",
-);
 
-// startLine 是段落读进的第一行；返回读进的最后一行。官方跳过的行注释不打断段落，也不算读进的行。
-// breakAtList 对应官方在列表里读段落：列表标记行也让段落停下。
-// skipsLineComments 为 false 时行注释是段落的行：普通方式读缩进的段落（parser.js 1039-1044 行）。
-export function paragraphEndLine(
-	lineTable: LineTable,
-	startLine: number,
-	breakAtList: boolean,
-	skipsLineComments = true,
-): number {
-	let last = startLine;
-	for (let line = startLine + 1; line <= lineTable.lines.length; line += 1) {
-		// 官方 Reader 交出的行去掉了行尾空白。
-		const text = lineText(lineTable, line).trimEnd();
-		if (text === "" || text === "+" || terminatesParagraph(text, breakAtList)) {
-			break;
-		}
-		if (!(skipsLineComments && isLineComment(text))) {
-			last = line;
-		}
-	}
-	return last;
-}
-
-// 列表条目的文字读到哪一行：markerLine 是条目的标记行。紧挨着的内容官方以 text_only 读（parser.js 1979-2005 行）：
-// 先读掉块的 metadata，text_only 时只认锚点行、属性列表行与行注释（parseBlockMetadataLine，2792-2874 行；`.标题`
-// 此时不是 metadata，是文字），下面的段落在列表里读，再并进条目的文字（foldFirst），metadata 随之丢弃。
-// 紧挨着的不是段落时没有续行，条目的文字只有标记行。
+// 列表条目的文字：标记行加并进来的续行；没有续行时只有标记行。
 export function listItemTextEndLine(
-	lineTable: LineTable,
+	item: AsciidoctorBlock,
 	markerLine: number,
 ): number {
-	let line = markerLine + 1;
-	while (
-		line <= lineTable.lines.length &&
-		isTextOnlyMetadata(lineText(lineTable, line).trimEnd())
-	) {
-		line += 1;
-	}
-	const text = lineText(lineTable, line).trimEnd();
-	if (
-		line > lineTable.lines.length ||
-		text === "" ||
-		text === "+" ||
-		terminatesParagraph(text, true)
-	) {
-		return markerLine;
-	}
-	return paragraphEndLine(lineTable, line, true);
+	return item.textSourceRange?.end?.line ?? markerLine;
 }
 
 export type DescriptionText = {
@@ -96,15 +30,12 @@ export type DescriptionText = {
 	readsLineComments: boolean;
 };
 
-// 描述的文字在哪些行（09 号书「描述的文字」）：termLine 是描述所属的最后一个术语的行。
-// 逐句对照官方 Parser.parseListItem（parser.js 1874-2012 行）与 readLinesForListItem（2029-2257 行）。
-// 紧挨着的那一块是不是段落，官方在 nextBlock 里还要分出 admonition、引语、块宏、分隔线等许多写法；
-// 它们不是段落就不会并掉，作为描述的子块留在官方 AST 里，坐标正是那一行，所以由调用方用 occupied 回答，
-// 不移植 nextBlock 的分支。没有文字时返回 undefined。
+// 描述的文字在哪些行（09 号书「描述的文字」）：termLine 是描述所属的最后一个术语的行，description 是描述那个
+// list_item（没有描述时为 undefined）。没有文字时返回 undefined。
 export function descriptionText(
 	lineTable: LineTable,
 	termLine: number,
-	occupied: (line: number) => boolean,
+	description: AsciidoctorBlock | undefined,
 ): DescriptionText | undefined {
 	const termText = lineText(lineTable, termLine).trimEnd();
 	const itemText = DescriptionListRx.exec(termText)?.[3];
@@ -112,29 +43,10 @@ export function descriptionText(
 	// 第 3 组一直取到行尾，起点就是行长减去它的长度。
 	const termTextColumn =
 		[...termText].length - [...(itemText ?? "")].length + 1;
-	const lastLine = lineTable.lines.length;
-	let line = termLine + 1;
-	if (!hasText) {
-		// readLinesForListItem 丢掉没有文字的术语后面的空行（2212 行）。
-		while (line <= lastLine && lineText(lineTable, line).trim() === "") {
-			line += 1;
-		}
-	}
-	// 术语行写了文字时，描述列表不改用 text_only（1988 行），metadata 按普通方式读。
-	while (
-		line <= lastLine &&
-		isDescriptionMetadata(lineText(lineTable, line).trimEnd(), !hasText)
-	) {
-		line += 1;
-	}
-	const text = lineText(lineTable, line).trimEnd();
-	const folds =
-		line <= lastLine &&
-		text !== "" &&
-		text !== "+" &&
-		!terminatesParagraph(text, true) &&
-		!occupied(line);
-	if (!folds) {
+	const folded = description?.textSourceRange;
+	const start = folded?.start?.line;
+	const end = folded?.end?.line;
+	if (start === undefined || end === undefined) {
 		return hasText
 			? {
 					span: { startLine: termLine, endLine: termLine },
@@ -143,46 +55,20 @@ export function descriptionText(
 				}
 			: undefined;
 	}
+	// 术语行写了文字时官方不改用 text_only（parser.js 1998 行），缩进的续行按普通方式读成缩进段落，不跳过行注释。
 	const readsLineComments =
-		hasText && /^[ \t]/u.test(lineText(lineTable, line));
+		hasText && /^[ \t]/u.test(lineText(lineTable, start));
 	return {
-		span: {
-			startLine: hasText ? termLine : line,
-			endLine: paragraphEndLine(lineTable, line, true, !readsLineComments),
-		},
+		span: { startLine: hasText ? termLine : start, endLine: end },
 		startColumn: hasText ? termTextColumn : 1,
-		...(hasText && line > termLine + 1
-			? { discardedSpan: { startLine: termLine + 1, endLine: line - 1 } }
+		...(hasText && start > termLine + 1
+			? { discardedSpan: { startLine: termLine + 1, endLine: start - 1 } }
 			: {}),
 		readsLineComments,
 	};
 }
 
-// parseBlockMetadataLine（2798-2880 行）。块属性行与锚点行不在这里：它们在描述列表里打断条目（2085-2120 行），
-// 下面紧跟的是嵌套列表时才留下，那时紧挨着的块是列表，没有续行；二者都由 terminatesParagraph 拦下。
-function isDescriptionMetadata(text: string, textOnly: boolean): boolean {
-	if (isLineComment(text)) {
-		return true;
-	}
-	return (
-		!textOnly &&
-		((text.startsWith(".") && BlockTitleRx.test(text)) ||
-			(text.startsWith(":") && AttributeEntryRx.test(text)))
-	);
-}
-
-function isTextOnlyMetadata(text: string): boolean {
-	if (text.startsWith("[[")) {
-		return text.endsWith("]]") && BlockAnchorRx.test(text);
-	}
-	if (text.startsWith("[")) {
-		return text.endsWith("]") && BlockAttributeListRx.test(text);
-	}
-	return isLineComment(text);
-}
-
-// 术语与描述之间的分隔符：照官方 DescriptionListRx 取术语，术语里可以带不跟空白的 `::`（如 `std::string`）。
-// index 是分隔符在这一行里的位置（UTF-16）。
+// 术语与描述之间的分隔符：index 是分隔符在这一行里的位置（UTF-16）。
 export function descriptionListDelimiter(
 	text: string,
 ): { raw: string; index: number } | undefined {
@@ -192,12 +78,4 @@ export function descriptionListDelimiter(
 	}
 	const indent = text.length - text.replace(/^[ \t]*/u, "").length;
 	return { raw: match[2], index: indent + match[1].length };
-}
-
-function terminatesParagraph(text: string, breakAtList: boolean): boolean {
-	return (
-		officialDelimiter(text) !== undefined ||
-		(text.startsWith("[") && BlockAttributeLineRx.test(text)) ||
-		(breakAtList && AnyListRx.test(text))
-	);
 }

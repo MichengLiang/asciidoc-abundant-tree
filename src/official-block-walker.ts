@@ -9,6 +9,8 @@ export type OfficialBlockSurface = {
 	title: string | undefined;
 	id: string | undefined;
 	sourceLine: number | undefined;
+	// 官方读进这个块的最后一行内容行（出处补丁的 sourceRange.end）；没有时由区间解析器按兄弟块与父块推出。
+	sourceEndLine?: number | undefined;
 	sourceFile?: string | undefined;
 	sourcePath?: string | undefined;
 	sourceDirectory?: string | undefined;
@@ -44,6 +46,7 @@ function walkBlock(
 		title: block.getTitle?.() ?? undefined,
 		id: block.getId?.(),
 		sourceLine: sourceLocation?.getLineNumber?.(),
+		sourceEndLine: block.sourceRange?.end?.line,
 		sourceFile: sourceLocation?.getFile?.(),
 		sourcePath: sourceLocation?.getPath?.(),
 		sourceDirectory: sourceLocation?.getDirectory?.(),

@@ -2,23 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { AsciidoctorBlock } from "../src/asciidoctor-adapter";
 import type { AbundantDocument, AbundantNode } from "../src/model";
 import { officialBlockPolicy } from "../src/official-block-policy";
-import { officialDelimiter } from "../src/official-delimiter";
 import { parseAbundantTree } from "../src/parser";
 import { writeFixture } from "./helpers";
-
-type OfficialMatch = {
-	context: string;
-	masq: Set<string>;
-	terminator: string;
-} | null;
-
-// 官方没有导出 Parser；按文件路径取它，正是包入口 src/index.js 用的同一份模块。
-const { Parser } = (await import(
-	new URL("../node_modules/@asciidoctor/core/src/parser.js", import.meta.url)
-		.href
-)) as {
-	Parser: { isDelimitedBlock(line: string, match: true): OfficialMatch };
-};
 
 // 官方块 context 的全集：HTML5 转换器为每种块写一个 convert_* 方法。
 const { default: Html5Converter } = (await import(
@@ -27,57 +12,6 @@ const { default: Html5Converter } = (await import(
 		import.meta.url,
 	).href
 )) as { default: { prototype: object } };
-
-describe("official delimiters", () => {
-	it("recognizes exactly the lines Asciidoctor's isDelimitedBlock recognizes", () => {
-		const heads = ["-", ".", "=", "*", "_", "+", "|", ",", ":", "!", "~", "/"];
-		const candidates = [
-			...heads.flatMap((head) =>
-				[1, 2, 3, 4, 5, 6, 8].map((length) => head.repeat(length)),
-			),
-			...["|", ",", ":", "!"].flatMap((head) =>
-				[3, 4, 6].map((length) => `${head}${"=".repeat(length)}`),
-			),
-			"|==-",
-			"----=",
-			"---- x",
-			"--x",
-			" ----",
-			"`",
-			"``",
-			"```",
-			"````",
-			"`````",
-			"```ruby",
-			"```ruby,linenums",
-			"```,linenums",
-			"``x",
-			"",
-			"text",
-		];
-
-		for (const line of candidates) {
-			const official = Parser.isDelimitedBlock(line, true);
-			const ported = officialDelimiter(line);
-			expect(
-				ported && {
-					context: ported.context,
-					masq: [...ported.masq].sort(),
-					terminator: ported.terminator,
-				},
-				JSON.stringify(line),
-			).toEqual(
-				official
-					? {
-							context: official.context,
-							masq: [...official.masq].sort(),
-							terminator: official.terminator,
-						}
-					: undefined,
-			);
-		}
-	});
-});
 
 describe("part introductions built by Asciidoctor", () => {
 	it("locates a one-paragraph [partintro] at its paragraph", async () => {

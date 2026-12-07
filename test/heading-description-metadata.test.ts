@@ -30,6 +30,32 @@ banana:: 5个
 		});
 	});
 
+	it("covers every item of a nested list that ends the description", async () => {
+		const path = writeFixture(
+			"heading-description-metadata-nested-list-end.adoc",
+			`= Probe
+
+== 宿舍集中备考者
+
+别名::
+
+* 宿舍高强度备考者（旧称）
+* 宿舍备考学生（常用称呼）
+
+正文
+`,
+		);
+
+		const document = await parseAbundantTree({ sourcePath: path });
+		const section = onlySection(document, "宿舍集中备考者");
+
+		// 描述以嵌套列表结束时，结束行是官方读进的最后一项（0.8.2 只算到第一项，book-entry 的 raw 因此少了第二个别名）。
+		expect(section.descriptionMetadata?.source?.span).toEqual({
+			startLine: 5,
+			endLine: 8,
+		});
+	});
+
 	it("removes the absorbed leading description list from section children", async () => {
 		const path = writeFixture(
 			"heading-description-metadata-removes-absorbed-run.adoc",

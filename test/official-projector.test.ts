@@ -978,6 +978,10 @@ describe("official table inline scanning", () => {
 												getSourceLocation: () => ({
 													getLineNumber: () => 3,
 												}),
+												sourceRange: {
+													start: { file: null, line: 3 },
+													end: { file: null, line: 3 },
+												},
 											},
 										],
 									},
@@ -990,6 +994,10 @@ describe("official table inline scanning", () => {
 												getSourceLocation: () => ({
 													getLineNumber: () => 4,
 												}),
+												sourceRange: {
+													start: { file: null, line: 4 },
+													end: { file: null, line: 4 },
+												},
 											},
 										],
 									},
@@ -999,6 +1007,10 @@ describe("official table inline scanning", () => {
 										getSourceLocation: () => ({
 											getLineNumber: () => 5,
 										}),
+										sourceRange: {
+											start: { file: null, line: 5 },
+											end: { file: null, line: 5 },
+										},
 									},
 								],
 							}),

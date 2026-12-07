@@ -40,6 +40,19 @@ export type AsciidoctorBlock = {
 	getStyle?: () => string | null;
 	getText?: () => unknown;
 	getTitle?: () => string | null;
+	// 出处补丁（patches/@asciidoctor__core）交出的块范围：读取器实际读进这个块的第一行与最后一行内容行，按行携带
+	// 出处，不受官方游标的取样时机影响。经 nextBlock 建出的块都有；列表项、节与官方合成的块没有。
+	sourceRange?: {
+		start: { file: string | null; line: number } | null;
+		end: { file: string | null; line: number } | null;
+		// 分隔块：官方在锚点行认下的闭合分隔符（Parser.isDelimitedBlock）；不是分隔块时为 null。
+		terminator?: string | null;
+	};
+	// 列表条目上：并进条目文字的那个段落的范围（并进以后它不再是子块）。
+	textSourceRange?: {
+		start: { file: string | null; line: number } | null;
+		end: { file: string | null; line: number } | null;
+	};
 };
 
 // 交进 adapter 的块都出自它自己的 load/loadFile，还原成 4.x 的类型再调用它的方法。
