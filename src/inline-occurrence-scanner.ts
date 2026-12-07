@@ -19,6 +19,7 @@ import { officialBlockPolicy } from "./official-block-policy";
 import {
 	asciidocCellDocuments,
 	cellDocument,
+	documentTitleLine,
 	tableCells,
 } from "./official-block-utils";
 import {
@@ -562,12 +563,16 @@ function addXrefSegment(
 
 const headingMarkerPattern = /^(?:=+|#+)[ \t]+/u;
 
-// 文档标题在加载时就被官方替换了，里面的 xref 同样由官方认。aat 把文档标题行取在第一行（parser-core 的 documentTitleSource）。
+// 文档标题在加载时就被官方替换了，里面的 xref 同样由官方认。标题行取官方读文档头时记下的位置（parser-core 的 documentTitleLine）。
 function addDocumentTitleSegment(
 	collected: Collected,
 	document: AsciidoctorBlock,
 ): void {
-	const line = collected.lineTable.lines[0];
+	const titleLine = documentTitleLine(document);
+	const line =
+		titleLine === undefined
+			? undefined
+			: collected.lineTable.lines[titleLine - 1];
 	const marker = line ? /^=[ \t]+/u.exec(line.text) : null;
 	if (!line || !marker || !document.getDocumentTitle?.()) {
 		return;

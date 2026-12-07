@@ -12,6 +12,7 @@ import { attachHeadingDescriptionMetadata } from "./heading-description-metadata
 import { readAttributeLists } from "./metadata-parser";
 import type { AbundantDocument, AsciidoctorLayer, ParserInfo } from "./model";
 import { definedObject } from "./object-utils";
+import { documentTitleLine } from "./official-block-utils";
 import { projectOfficialDocument } from "./official-projector";
 import { completeOfficialSourceLocations } from "./official-source-location";
 import type { SourceIdentityApi } from "./source-identity";
@@ -67,7 +68,7 @@ export async function parseAsciidoctorDocument(
 		toolDiagnostics: sourceSurfaces.toolDiagnostics,
 	});
 	await expandHeadlineAttributes(input, sourceSurfaces.headlineExpansions);
-	const titleSource = documentTitleSource(input.lineTable);
+	const titleSource = documentTitleSource(input);
 	const titleText = await documentTitleText(input);
 	const officialProjection = projectOfficialDocument({
 		officialDocument: input.officialDocument,
@@ -98,7 +99,7 @@ export async function parseAsciidoctorDocument(
 		title: {
 			kind: "title",
 			text: titleText,
-			source: titleSource,
+			...(titleSource ? { source: titleSource } : {}),
 			asciidoctor: definedObject({
 				context: input.officialDocument.getContext?.(),
 				nodeName: input.officialDocument.getNodeName?.(),
@@ -132,14 +133,14 @@ async function expandHeadlineAttributes(
 	}
 }
 
-// 文档标题同样取作者写下的文字（06 号书第 2 章 Headline），只认第一行的 `= 标题`；第一行不是标题时（标题来自
-// doctitle 属性等），照官方给的标题。
+// 文档标题同样取作者写下的文字（06 号书第 2 章 Headline）：官方读文档头时留下的未经替换的标题，再展开属性引用。
+// 没有标题行时（标题来自 doctitle 属性等），照官方给的标题。
 async function documentTitleText(input: ParserCoreInput): Promise<string> {
 	const official = input.officialDocument.getDocumentTitle?.() ?? "";
-	const written = /^=[ \t]+(.+?)(?:[ \t]+=)?$/u.exec(
-		input.lineTable.lines[0]?.text ?? "",
-	)?.[1];
-	if (written === undefined || official === "") {
+	const written = documentTitleLine(input.officialDocument)
+		? input.officialDocument.getHeader?.()?.rawTitle
+		: undefined;
+	if (!written || official === "") {
 		return official;
 	}
 	if (!written.includes("{")) {
@@ -152,8 +153,13 @@ async function documentTitleText(input: ParserCoreInput): Promise<string> {
 	return expanded ?? written;
 }
 
-function documentTitleSource(lineTable: LineTable) {
-	const sourceSpan = spanForLineText(lineTable, 1, 1);
+function documentTitleSource(input: ParserCoreInput) {
+	const line = documentTitleLine(input.officialDocument);
+	if (line === undefined) {
+		return undefined;
+	}
+	const lineTable = input.lineTable;
+	const sourceSpan = spanForLineText(lineTable, line, 1);
 	const sourceAwareDocument = sourceAwareDocumentForLineTable(lineTable);
 	if (sourceAwareDocument) {
 		const recovered = recoverSourceAwareDocumentTitleSourceLayer(
@@ -165,7 +171,7 @@ function documentTitleSource(lineTable: LineTable) {
 		}
 	}
 	return {
-		line: 1,
+		line,
 		sourceSpan,
 	};
 }

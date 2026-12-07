@@ -19,7 +19,7 @@
 
 === Headline
 
-`headline` 是作者写下的标题文本：去掉等号标记，展开属性引用，行内标记照原样保留。`` == `book.adoc` 的职责 `` 的 headline 是 `` `book.adoc` 的职责 ``，`== It's A & B -- C` 的 headline 就是 `It's A & B -- C`。
+`headline` 是作者写下的标题文本：去掉等号标记，展开属性引用，行内标记照原样保留。`` == `book.adoc` 的职责 `` 的 headline 是 `` `book.adoc` 的职责 ``，`== It's A & B -- C` 的 headline 就是 `It's A & B -- C`。标题末尾写的锚点不是标题文本：`== 红烧肉 [[hongshao]]` 的 headline 是 `红烧肉`，`hongshao` 是它的 custom ID。两行式（setext）标题的 headline 是第一行的文字。这些都照官方读标题的结果，取官方留下的未经替换的标题文字（解析器规约第 5 章 Section）。
 
 headline 不取 Asciidoctor 转换后的标题：转换替换了引号、符号与行内标记（`It&#8217;s A &amp; B&#8201;&#8212;&#8201;C`），作者按原文写下的引用就对不上它。xref 的 selector 是源文展开属性引用以后的文本（解析器规约第 8 章 Xref Occurrence），headline 与它处在同一个文本层，引用才能按原文绑定。转换后的标题是官方事实，留在官方层。
 
@@ -70,7 +70,7 @@ Turtle 写出时以空前缀 `:` 代表 `<文档 IRI>#`，标题节点写作 `:h
 `aat:headline`:: 标题原文，即只有一段的地址。
 `aat:addressPath`:: 从文档标题到这个标题的各级 headline 依次以 `::` 连接而成的路径，取它的每一个两段以上的后缀，各写一条。家常菜谱里 `== 红烧肉` 下的 `=== 火候` 写 `红烧肉::火候` 与 `家常菜谱::红烧肉::火候` 两条；`火候` 已是 headline，不重复写。
 `aat:addressLabel`:: 标题自身的 custom ID，或归属到这个标题的本地非标题 target ID。
-`aat:generatedAddressLabel`:: 官方为没有 custom ID 的标题生成的 ID。
+`aat:generatedAddressLabel`:: 官方为没有 custom ID 的标题生成的 ID。写在标题前的 `[[id]]`、`[#id]` 与标题末尾的 `[[id]]` 都是 custom ID。
 
 这四个谓词的值合起来是标题投影的 label 空间。selector 与标签按整串相等匹配：不拆 `::`，不做规范化，几个谓词之间没有优先级。headline 本身带 `::` 时（`std::vector`），它照样是一个整串；文档里另有 `std` 下的 `vector` 时，`std::vector` 有两个拥有者。selector 绑定标题节点时只查询 label 空间，不查询标题节点 IRI、role、普通字段谓词、xref display label 或 raw 文本。
 

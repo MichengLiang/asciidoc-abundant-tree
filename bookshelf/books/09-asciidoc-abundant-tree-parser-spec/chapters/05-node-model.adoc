@@ -22,7 +22,7 @@ type NodeBase = {
 
 `TitleNode` 表示 document title。document title 不等同于普通 section。
 
-Title 保存标题文本和可恢复的 source location。没有源标题行时，解析器保留 official title text，且不得伪造 raw source。
+Title 保存标题文本和可恢复的 source location。标题行取官方读文档头时记下的位置（`getHeader().getSourceLocation()`），文档开头可以有注释与空行，标题不一定在第一行；标题文本取官方留下的未经替换的标题文字，再展开属性引用。没有源标题行时（标题来自 `doctitle` 属性等），解析器保留 official title text，不给 source location，且不得伪造 raw source。
 
 === Section
 
@@ -32,11 +32,11 @@ Title 保存标题文本和可恢复的 source location。没有源标题行时�
 
 * `level`：AsciiDoc section level。
 * `ids`：可引用 ID。
-* `title`：标题文本。
+* `title`：标题文本：官方读标题时留下的未经替换的文字（`rawTitle`），去掉了等号标记与末尾的锚点，再展开属性引用（06 号书第 2 章「Headline」）。两行式标题同样取第一行的文字。
 * `line`：标题行。
 * `span`：section source line range。
 * `titleSpan`：标题文本 source span。
-* `idOrigin`：`source`、`asciidoctor-generated` 或 `unknown`。
+* `idOrigin`：`source`、`asciidoctor-generated` 或 `unknown`。官方为没有 custom ID 的节生成 ID 时，出处补丁记下 `idGenerated`（第 11 章「带出处的 core」），这时是 `asciidoctor-generated`；其余有 ID 的都是作者写下的（标题前的 `[[id]]`、`[#id]`，或标题末尾的 `[[id]]`），是 `source`；没有 ID 是 `unknown`。discrete 标题的 ID 来源同样这样判断。
 * `metadata`：附着到标题的 metadata。
 * `descriptionMetadata`：标题下描述列表字段，见 <<Heading Description Metadata>>。
 * `children`：该 section 内的子 section 和 block。

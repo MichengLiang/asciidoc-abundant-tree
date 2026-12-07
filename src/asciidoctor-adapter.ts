@@ -22,6 +22,8 @@ export type AsciidoctorBlock = {
 	getContext?: () => string;
 	getContentModel?: () => string;
 	getDocumentTitle?: () => string | null;
+	// 文档头（level 0 的节）：它的 source location 是文档标题所在的行，文档开头可以有注释与空行。
+	getHeader?: () => AsciidoctorBlock | null;
 	getId?: () => string | undefined;
 	getLevel?: () => number;
 	getNodeName?: () => string;
@@ -40,6 +42,11 @@ export type AsciidoctorBlock = {
 	getStyle?: () => string | null;
 	getText?: () => unknown;
 	getTitle?: () => string | null;
+	// 官方读标题时留下的未经替换的文字：去掉了等号标记与标题末尾的锚点（parseSectionTitle）。类型声明里没有它，
+	// 标着 @internal；作者写下的标题文本只有它记着，getTitle() 已经转换过（09 号书第 11 章「模块职责」）。
+	rawTitle?: string | null;
+	// 出处补丁：节与 discrete 标题的 ID 是官方按标题生成的，不是作者写的。
+	idGenerated?: true;
 	// 出处补丁（patches/@asciidoctor__core）交出的块范围：读取器实际读进这个块的第一行与最后一行内容行，按行携带
 	// 出处，不受官方游标的取样时机影响。经 nextBlock 建出的块都有；列表项、节与官方合成的块没有。
 	sourceRange?: {

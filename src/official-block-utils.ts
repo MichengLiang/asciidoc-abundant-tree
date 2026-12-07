@@ -90,3 +90,13 @@ function descriptionListItemFromRaw(
 			: {}),
 	};
 }
+
+// 文档标题所在的行：官方读文档头时记下的位置。文档开头可以有注释与空行，标题不一定在第一行。
+export function documentTitleLine(
+	officialDocument: AsciidoctorBlock,
+): number | undefined {
+	return officialDocument
+		.getHeader?.()
+		?.getSourceLocation?.()
+		?.getLineNumber?.();
+}

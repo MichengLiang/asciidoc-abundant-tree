@@ -164,15 +164,10 @@ function buildNode(
 		return undefined;
 	}
 	if (officialLine !== undefined) {
-		const id = block.getId?.();
 		registerOfficialBlockTarget(context, block, {
 			targetType: "block",
 			// discrete 标题没写 ID 时，官方按标题生成一个，与 section 相同。
-			idOrigin:
-				blockContext === "floating_title" &&
-				!interval?.metadata.some((surface) => id && surface.ids.includes(id))
-					? "asciidoctor-generated"
-					: "source",
+			idOrigin: block.idGenerated ? "asciidoctor-generated" : "source",
 			sourceSpan:
 				interval?.sourceSpan ??
 				sourceSpanFromLineSpan(context.lineTable, {

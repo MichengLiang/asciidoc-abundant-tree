@@ -49,16 +49,6 @@ export type HeadlineExpansion = {
 	readonly section: SectionNode;
 };
 
-// headline 取作者写下的标题文字（06 号书第 2 章 Headline）：照官方认标题的 ExtAtxSectionTitleRx（rx.js 268 行）
-// 去掉等号或 # 标记与结尾对称的标记。转换后的标题留在官方层（asciidoctor.reftext）。
-const atxSectionTitlePattern = /^(=={0,5}|##{0,5})[ \t]+(.+?)(?:[ \t]+\1)?$/u;
-
-export function sourceHeadline(text: string | undefined): string | undefined {
-	return text === undefined
-		? undefined
-		: atxSectionTitlePattern.exec(text)?.[2];
-}
-
 type OriginHeadingBoundary = {
 	readonly relativePath: string;
 	readonly headingLine: number;
@@ -328,20 +318,17 @@ function buildSectionSurfaces(
 		const metadata = interval.metadata;
 		const ids = metadata.flatMap((entry) => entry.ids);
 		const officialId = surface.id;
-		const idOrigin =
-			ids.length > 0
-				? "source"
-				: officialId
-					? "asciidoctor-generated"
-					: "unknown";
+		const idOrigin = !officialId
+			? "unknown"
+			: surface.block.idGenerated
+				? "asciidoctor-generated"
+				: "source";
 		const section = definedObject({
 			kind: "section",
 			level: surface.level ?? 1,
 			ids: ids.length > 0 ? ids : officialId ? [officialId] : [],
-			title:
-				sourceHeadline(lineTable.lines[sourceLine - 1]?.text) ??
-				surface.title ??
-				"",
+			// headline 是作者写下的标题文字（06 号书第 2 章 Headline），转换后的标题留在官方层（asciidoctor.reftext）。
+			title: surface.block.rawTitle ?? surface.title ?? "",
 			line: sectionLine,
 			span: sectionSpan,
 			titleSpan,

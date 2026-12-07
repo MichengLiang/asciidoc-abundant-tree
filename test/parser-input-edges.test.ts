@@ -156,22 +156,78 @@ describe("parser input edges", () => {
 
 		const document = await parseAbundantTree({ sourcePath: path });
 
-		expect(document.title).toEqual(
-			expect.objectContaining({
-				text: "",
-				source: expect.objectContaining({
-					line: 1,
-					sourceSpan: {
-						start: { line: 1, column: 1 },
-						end: { line: 1, column: 1 },
-					},
-				}),
-			}),
-		);
+		// 没有标题行，就没有标题的源坐标（09 号书第 5 章 Title）。
+		expect(document.title?.text).toBe("");
+		expect(document.title?.source).toBeUndefined();
 		expect(document.children).toEqual([]);
 		expect(document.targets).toEqual([]);
 		expect(document.xrefOccurrences).toEqual([]);
 		expect(document.anchorOccurrences).toEqual([]);
+	});
+
+	it("takes the document title line from the official header, not from line 1", async () => {
+		const path = writeFixture(
+			"title-after-comment.adoc",
+			"// 开头的注释\n\n= 真正的 {x} 标题 xref:a[]\n:x: X\n\n[[a]]\n== 节\n",
+		);
+
+		const document = await parseAbundantTree({ sourcePath: path });
+
+		expect(document.title?.text).toBe("真正的 X 标题 xref:a[]");
+		expect(document.title?.source?.line).toBe(3);
+		expect(document.title?.source?.sourceSpan?.start.line).toBe(3);
+		// 标题里的 xref 同样从标题行认出。
+		expect(
+			document.xrefOccurrences.map((xref) => xref.sourceSpan?.start.line),
+		).toEqual([3]);
+	});
+
+	it("reads headlines and custom IDs the way Asciidoctor reads the title line", async () => {
+		const path = writeFixture(
+			"headline-official-title.adoc",
+			[
+				"= 文",
+				"",
+				"== 红烧肉 [[hongshao]]",
+				"",
+				"[[given]]",
+				"== 火候",
+				"",
+				"== 糖色",
+				"",
+				"Setext Title",
+				"~~~~~~~~~~~~",
+				"",
+				"[discrete]",
+				"== 浮标题 [[float]]",
+				"",
+			].join("\n"),
+		);
+
+		const document = await parseAbundantTree({ sourcePath: path });
+		const sections = (document.children as SectionNode[]).map((section) => [
+			section.title,
+			section.ids,
+			section.idOrigin,
+		]);
+
+		expect(sections).toEqual([
+			["红烧肉", ["hongshao"], "source"],
+			["火候", ["given"], "source"],
+			["糖色", ["_糖色"], "asciidoctor-generated"],
+		]);
+		const nested = (document.children[2] as SectionNode).children?.[0] as
+			| SectionNode
+			| undefined;
+		expect([nested?.title, nested?.idOrigin]).toEqual([
+			"Setext Title",
+			"asciidoctor-generated",
+		]);
+		expect(
+			document.targets
+				.filter((target) => target.id === "float")
+				.map((target) => target.idOrigin),
+		).toEqual(["source"]);
 	});
 
 	it("preserves attrlist edge metadata on blocks without inventing structure", async () => {
