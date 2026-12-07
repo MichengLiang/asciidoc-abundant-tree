@@ -70,9 +70,6 @@ export function projectAbundantDocumentToRdf12(
 		document,
 		documentIri,
 		relativePath: coordinate.relativePath,
-		...(normalizedOptions.sourceText !== undefined
-			? { sourceText: normalizedOptions.sourceText }
-			: {}),
 	});
 	const { nodeIndex } = structure;
 	const headingOwners = projectLabels({ graph, structure });

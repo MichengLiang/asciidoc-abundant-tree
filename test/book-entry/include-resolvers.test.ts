@@ -113,11 +113,11 @@ describe("host include resolvers", () => {
 		write("chapter/part.adoc", "== 部分\n\ninclude::inner.adoc[]\n");
 		const viaResolver = write(
 			"chapter/book.adoc",
-			"= 书\n\n== 章\n\ninclude::pick:chapter/part.adoc[leveloffset=+1]\n",
+			"= 书\n\n== 章\n\ninclude::pick:chapter/part.adoc[leveloffset=+1]\n\n后记。\n",
 		);
 		const viaFile = write(
 			"chapter/book-file.adoc",
-			"= 书\n\n== 章\n\ninclude::part.adoc[leveloffset=+1]\n",
+			"= 书\n\n== 章\n\ninclude::part.adoc[leveloffset=+1]\n\n后记。\n",
 		);
 		const wholeFile: IncludeResolver = {
 			prefix: "pick:",
@@ -142,7 +142,8 @@ describe("host include resolvers", () => {
 			(child) => child.kind === "section",
 		) as SectionNode;
 
-		// leveloffset 生效、AsciiDoc 来源里的 include 照常展开：与文件 include 的节点树、诊断逐项相同。
+		// leveloffset 生效、AsciiDoc 来源里的 include 照常展开：与文件 include 的节点树、诊断逐项相同。两个入口的 include 行
+		// 写法不同、长度不同，指令行后面各有一行相同的正文，章的切片停在同一行文字上。
 		expect(part.level).toBe(2);
 		expect(part.source?.relativePath).toBe("chapter/part.adoc");
 		expect(resolved.children).toEqual(

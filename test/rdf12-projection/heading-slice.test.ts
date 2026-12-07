@@ -2,10 +2,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type {
 	AbundantDocument,
-	ListingNode,
 	ParagraphNode,
 	SectionNode,
-	TableNode,
 } from "../../src/model";
 import { parseAbundantTree } from "../../src/parser";
 import { type Rdf12Graph, rdf12Triple } from "../../src/rdf12-projection/graph";
@@ -253,94 +251,10 @@ NOTE: Admonition paragraph.
 			children: [paragraph],
 		};
 
+		// 不是解析器交出的节：没有 source 切片时取节点的 span，不拼装 raw（09 号书第 6 章）。
 		expect(resolveHeadingSlice(section)).toEqual({
 			span: { startLine: 4, endLine: 4 },
 			headingLine: 4,
-			raw: "== Fallback\n",
-		});
-	});
-
-	it("builds fallback heading raw from metadata, paragraph, listing, and ignores nested sections", () => {
-		const listing: ListingNode = {
-			kind: "listing",
-			ids: [],
-			metadata: [
-				{
-					kind: "metadata",
-					metadataKind: "attrlist",
-					raw: "[source,js]",
-					line: 6,
-				},
-			],
-			span: { startLine: 6, endLine: 10 },
-			contentSpan: { startLine: 8, endLine: 9 },
-			content: "console.log(1);\nconsole.log(2);",
-		};
-		const paragraph: ParagraphNode = {
-			kind: "paragraph",
-			text: "Body text",
-			source: {
-				span: { startLine: 4, endLine: 4 },
-			},
-		};
-		const table: TableNode = {
-			kind: "table",
-			ids: [],
-			span: { startLine: 12, endLine: 14 },
-		};
-		const childSection: SectionNode = {
-			kind: "section",
-			level: 2,
-			ids: [],
-			title: "Nested",
-			line: 16,
-			span: { startLine: 16, endLine: 17 },
-			idOrigin: "unknown",
-			children: [],
-		};
-		const section: SectionNode = {
-			kind: "section",
-			level: 1,
-			ids: [],
-			title: "Fallback Raw",
-			line: 3,
-			span: { startLine: 2, endLine: 17 },
-			metadata: [
-				{
-					kind: "metadata",
-					metadataKind: "id",
-					raw: "[#fallback]",
-					line: 2,
-				},
-			],
-			idOrigin: "source",
-			children: [paragraph, listing, table, childSection],
-		};
-
-		const slice = resolveHeadingSlice(section);
-
-		expect(slice).toEqual({
-			span: { startLine: 2, endLine: 15 },
-			headingLine: 3,
-			metadataSpan: { startLine: 2, endLine: 2 },
-			contentSpan: { startLine: 4, endLine: 14 },
-			raw: [
-				"[#fallback]",
-				"== Fallback Raw",
-				"Body text",
-				"",
-				"[source,js]",
-				"----",
-				"console.log(1);",
-				"console.log(2);",
-				"----",
-				"",
-				"",
-				"",
-				"",
-				"",
-				"",
-			].join("\n"),
 		});
 	});
 
@@ -352,6 +266,16 @@ NOTE: Admonition paragraph.
 			title: "Origin Raw",
 			line: 5,
 			idOrigin: "source",
+			metadata: [
+				{
+					kind: "metadata",
+					metadataKind: "id",
+					raw: "[#origin]",
+					line: 40,
+					ids: ["origin"],
+					source: { relativePath: "chapter.adoc", line: 4, raw: "[#origin]" },
+				},
+			],
 			source: {
 				relativePath: "chapter.adoc",
 				span: { startLine: 4, endLine: 8 },
@@ -369,7 +293,7 @@ NOTE: Admonition paragraph.
 		});
 	});
 
-	it("falls back to synthetic document title raw when source text is unavailable and handles missing titles", () => {
+	it("projects only the heading line, without raw, when the title carries no slice", () => {
 		const titled: AbundantDocument = {
 			kind: "document",
 			sourcePath: "book.adoc",
@@ -389,67 +313,34 @@ NOTE: Admonition paragraph.
 		};
 		const { title: _title, ...untitled } = titled;
 
-		expect(resolveDocumentTitleHeadingSlice(titled, {})).toEqual({
+		// raw 只能是源文切片（09 号书第 6 章）：标题只有行号时，切片只含标题行，不拼出 "= Book"。
+		expect(resolveDocumentTitleHeadingSlice(titled)).toEqual({
 			span: { startLine: 1, endLine: 1 },
 			headingLine: 1,
-			raw: "= Book\n",
 		});
-		expect(
-			resolveDocumentTitleHeadingSlice(untitled, {
-				sourceText: "= Book\n",
-			}),
-		).toBeUndefined();
+		expect(resolveDocumentTitleHeadingSlice(untitled)).toBeUndefined();
 	});
 
-	it("uses child section metadata to stop document title raw before the first section", () => {
-		const document: AbundantDocument = {
-			kind: "document",
-			sourcePath: "book.adoc",
-			parser: { name: "@asciidoctor/core", version: "test" },
-			mode: "single-file",
-			title: {
-				kind: "title",
-				text: "Book",
-				source: { line: 1 },
-			},
-			children: [
-				{
-					kind: "section",
-					level: 1,
-					ids: [],
-					title: "First",
-					titleSpan: {
-						start: { line: 5, column: 4 },
-						end: { line: 5, column: 9 },
-					},
-					metadata: [
-						{
-							kind: "metadata",
-							metadataKind: "id",
-							raw: "[#first]",
-							line: 4,
-						},
-					],
-					idOrigin: "source",
-					children: [],
-				},
-			],
-			targets: [],
-			xrefOccurrences: [],
-			anchorOccurrences: [],
-			headingInlineMetadataOccurrences: [],
-			toolDiagnostics: [],
-		};
+	it("takes the document title slice the parser cut before the first section's metadata", async () => {
+		const document = await parseAbundantTree({
+			sourcePath: writeFixture(
+				"document-title-slice.adoc",
+				"= Book\n\npreamble\n\n[#first]\n== First\n",
+			),
+		});
 
-		expect(
-			resolveDocumentTitleHeadingSlice(document, {
-				sourceText: "= Book\n\npreamble\n\n[#first]\n== First\n",
+		expect(document.title?.source).toEqual(
+			expect.objectContaining({
+				line: 1,
+				span: { startLine: 1, endLine: 4 },
+				raw: "= Book\n\npreamble\n\n",
 			}),
-		).toEqual({
-			span: { startLine: 1, endLine: 3 },
+		);
+		expect(resolveDocumentTitleHeadingSlice(document)).toEqual({
+			span: { startLine: 1, endLine: 4 },
 			headingLine: 1,
 			contentSpan: { startLine: 3, endLine: 3 },
-			raw: "= Book\n\npreamble\n",
+			raw: "= Book\n\npreamble\n\n",
 		});
 	});
 });

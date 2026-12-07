@@ -33,9 +33,10 @@ describe("parser input edges", () => {
 			"Target",
 		) as SectionNode;
 
+		// 文档标题的 source 是它的标题切片，sourceSpan 与 raw、span 描述同一段（09 号书第 6 章 SourceLayer）。
 		expect(document.title?.source?.sourceSpan).toEqual({
 			start: { line: 1, column: 1 },
-			end: { line: 1, column: 8 },
+			end: { line: 2, column: 1 },
 		});
 		expect(before.titleSpan).toEqual({
 			start: { line: 3, column: 4 },
@@ -163,6 +164,29 @@ describe("parser input edges", () => {
 		expect(document.targets).toEqual([]);
 		expect(document.xrefOccurrences).toEqual([]);
 		expect(document.anchorOccurrences).toEqual([]);
+	});
+
+	it("gives a section its heading slice as source, in single-file mode as in book-entry", async () => {
+		const path = writeFixture(
+			"heading-slice-source.adoc",
+			"= 文\n\n导言。\n\n[#outer]\n== 外\n\n外文。\n\n=== 内\n\n内文。\n",
+		);
+
+		const document = await parseAbundantTree({ sourcePath: path });
+		const outer = document.children.find(
+			(child) => child.kind === "section",
+		) as SectionNode;
+		const inner = outer.children?.find(
+			(child) => child.kind === "section",
+		) as SectionNode;
+
+		// 切片从 metadata 起，到下一个标题切片的起点之前（06 号书第 3 章）：外节不含内节的文字。
+		expect(outer.source?.span).toEqual({ startLine: 5, endLine: 9 });
+		expect(outer.source?.raw).toBe("[#outer]\n== 外\n\n外文。\n\n");
+		expect(outer.span).toEqual(outer.source?.span);
+		// 最后一个切片到作者写下的最后一行：以换行结尾的文件，split 出来的最后那个空串不是一行。
+		expect(inner.source?.span).toEqual({ startLine: 10, endLine: 12 });
+		expect(document.title?.source?.span).toEqual({ startLine: 1, endLine: 4 });
 	});
 
 	it("takes the document title line from the official header, not from line 1", async () => {

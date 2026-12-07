@@ -187,3 +187,21 @@ export function compareNodesBySource(
 		(left.sourceSpan?.start.column ?? 0) - (right.sourceSpan?.start.column ?? 0)
 	);
 }
+
+// 文件里作者写下的最后一行：以换行结尾的文件，split 出来的最后那个空串不是一行。
+export function finalAuthoredLine(lineTable: LineTable): number {
+	if (
+		lineTable.lines.length > 1 &&
+		lineTable.source.endsWith("\n") &&
+		lineTable.lines.at(-1)?.text === ""
+	) {
+		return lineTable.lines.length - 1;
+	}
+	return lineTable.lines.length;
+}
+
+export function definedSourceSpan(sourceSpan: SourceSpan | undefined): {
+	sourceSpan?: SourceSpan;
+} {
+	return sourceSpan ? { sourceSpan } : {};
+}

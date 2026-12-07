@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseAbundantTree, rdf12 } from "../../src/index";
@@ -70,30 +71,25 @@ describe("rdf12 public API", () => {
 		).toBe(true);
 	});
 
-	it("honors explicit sourceText when projecting raw heading slices", async () => {
+	it("uses sourceText only for the source digest; heading slices come from the tree", async () => {
 		const structuralPayloadPath = join(
 			projectRoot,
 			"samples/structural-payload.adoc",
 		);
-		const sourceText = `= supplied root
-
-supplied body
-`;
+		const sourceText = "= supplied root\n\nsupplied body\n";
 		const document = await parseAbundantTree({
 			sourcePath: structuralPayloadPath,
 		});
 		const result = rdf12(document, { documentRoot: projectRoot, sourceText });
 		const root = iriTerm(`${result.documentIri}#heading-1`);
+		const raws = result.graph
+			.match({ subject: root, predicate: iriTerm(`${namespaces.aat}raw`) })
+			.map((triple) => (triple.object as { value: string }).value);
 
-		expect(
-			result.graph.has(
-				rdf12Triple(
-					root,
-					iriTerm(`${namespaces.aat}raw`),
-					stringLiteral(`${sourceText}\n`),
-				),
-			),
-		).toBe(true);
+		expect(raws).toEqual([document.title?.source?.raw]);
+		expect(result.ttl).toContain(
+			`sha256:${createHash("sha256").update(sourceText).digest("hex")}`,
+		);
 	});
 
 	it("returns JSON-LD from the single public rdf12 call", async () => {

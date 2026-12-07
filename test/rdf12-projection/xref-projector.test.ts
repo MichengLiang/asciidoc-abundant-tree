@@ -1027,10 +1027,12 @@ function documentTitlePreambleXrefDocument(): AbundantDocument {
 			text: "Root",
 			source: {
 				line: 1,
+				span: { startLine: 1, endLine: 4 },
 				sourceSpan: {
 					start: { line: 1, column: 1 },
-					end: { line: 1, column: 7 },
+					end: { line: 4, column: 1 },
 				},
+				raw: "= Root\n\nSee <<target>>.\n\n",
 			},
 		},
 		children: [

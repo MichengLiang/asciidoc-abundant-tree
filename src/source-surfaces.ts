@@ -12,11 +12,14 @@ import type {
 	AnchorOccurrenceNode,
 	HeadingInlineMetadataOccurrenceNode,
 	SectionNode,
+	SourceLayer,
+	SourceSpan,
 	TargetType,
 	ToolDiagnostic,
 } from "./model";
 import { definedObject } from "./object-utils";
 import { officialBlockPolicy } from "./official-block-policy";
+import { documentTitleLine } from "./official-block-utils";
 import type { OfficialBlockSurface } from "./official-block-walker";
 import { walkOfficialBlocks } from "./official-block-walker";
 import type { SourceIdentityApi } from "./source-identity";
@@ -24,7 +27,14 @@ import {
 	resolveSourceInterval,
 	type SourceInterval,
 } from "./source-interval-resolver";
-import { type LineTable, sourceLines } from "./source-lines";
+import {
+	definedSourceSpan,
+	finalAuthoredLine,
+	type LineTable,
+	sourceLines,
+	sourceSpanFromLineSpan,
+	spanForLineText,
+} from "./source-lines";
 import type { XrefProbeRegion } from "./xref-recognition";
 
 export type SourceSurfaces = {
@@ -35,6 +45,8 @@ export type SourceSurfaces = {
 	sections: SectionNode[];
 	// 标题文字里写了属性引用的 section：属性要按它在文中那个位置的取值展开，交给 adapter 在官方块树上回放。
 	headlineExpansions: HeadlineExpansion[];
+	// 文档标题的标题切片；没有标题行时没有。
+	titleSource: SourceLayer | undefined;
 	// 收下 xref 的官方节点与文字区域，交给 xref-recognition 由官方认定。
 	xrefRegions: XrefProbeRegion[];
 	anchorOccurrences: AnchorOccurrenceNode[];
@@ -138,13 +150,15 @@ export function projectSourceSurfaces(options: {
 		}
 	}
 
-	const { sections, sectionByBlock, headlineExpansions } = buildSectionSurfaces(
-		blockSurfaces,
-		intervalByBlock,
-		options.lineTable,
-		toolDiagnostics,
-		sourceAwareDocument,
-	);
+	const { sections, sectionByBlock, headlineExpansions, titleSource } =
+		buildSectionSurfaces(
+			blockSurfaces,
+			intervalByBlock,
+			options.lineTable,
+			toolDiagnostics,
+			sourceAwareDocument,
+			documentTitleLine(options.officialDocument),
+		);
 	const sectionByLine = mapSectionScope(
 		blockSurfaces,
 		sectionByBlock,
@@ -168,6 +182,7 @@ export function projectSourceSurfaces(options: {
 		sectionByBlock,
 		sections,
 		headlineExpansions,
+		titleSource,
 		xrefRegions,
 		anchorOccurrences,
 		headingInlineMetadataOccurrences,
@@ -242,19 +257,61 @@ function buildSectionSurfaces(
 	lineTable: LineTable,
 	toolDiagnostics: ToolDiagnostic[],
 	sourceAwareDocument: SourceAwareLogicalDocument | undefined,
+	titleLine: number | undefined,
 ): {
 	sections: SectionNode[];
 	sectionByBlock: WeakMap<AsciidoctorBlock, SectionNode>;
 	headlineExpansions: HeadlineExpansion[];
+	titleSource: SourceLayer | undefined;
 } {
 	const sections: SectionNode[] = [];
 	const headlineExpansions: HeadlineExpansion[] = [];
 	const sectionByBlock = new WeakMap<AsciidoctorBlock, SectionNode>();
-	const originHeadingBoundaryIndex = buildOriginHeadingBoundaryIndex(
+	// 节与文档标题的 source 都是标题切片（06 号书第 3 章；09 号书第 5 章）：从 metadata 起，到同一个源文件里下一个
+	// 标题切片的起点之前，没有下一个时到文件最后一行。两种模式含义相同：book-entry 下一节可能跨几个文件，只有切片在
+	// 各自的文件里连续；整节的范围由节点树的父子关系表达。
+	const originOf = originOfLines(sourceAwareDocument);
+	const boundaries = buildOriginHeadingBoundaryIndex(
 		blockSurfaces,
 		intervalByBlock,
-		sourceAwareDocument,
+		originOf,
 	);
+	const sliceOf = (
+		headingLine: number,
+		metadataStartLine: number,
+		titleSpan: SourceSpan | undefined,
+	) => {
+		const boundary = headingSliceBoundary(
+			originOf,
+			headingLine,
+			metadataStartLine,
+		);
+		const next = boundary
+			? nextSliceStartAfter(
+					boundaries,
+					boundary.relativePath,
+					boundary.sliceStartLine,
+				)
+			: undefined;
+		if (!sourceAwareDocument) {
+			return {
+				ok: true as const,
+				sourceLayer: singleFileHeadingSlice(
+					lineTable,
+					headingLine,
+					metadataStartLine,
+					next,
+				),
+			};
+		}
+		return recoverSourceAwareSectionSourceLayer(
+			sourceAwareDocument,
+			headingLine,
+			metadataStartLine,
+			titleSpan,
+			next,
+		);
+	};
 
 	for (const surface of blockSurfaces) {
 		if (surface.context !== "section") {
@@ -271,29 +328,15 @@ function buildSectionSurfaces(
 		if (sourceLine === undefined) {
 			continue;
 		}
-		const currentBoundary = originHeadingBoundaryForSection(
-			originHeadingBoundaryIndex,
-			sourceAwareDocument,
+		const recoveredSource = sliceOf(
 			sourceLine,
 			interval.span.startLine,
+			interval.titleSpan,
 		);
-		const nextBoundary = nextOriginHeadingBoundary(
-			originHeadingBoundaryIndex,
-			currentBoundary,
-		);
-		const recoveredSource = sourceAwareDocument
-			? recoverSourceAwareSectionSourceLayer(
-					sourceAwareDocument,
-					sourceLine,
-					interval.span.startLine,
-					interval.titleSpan,
-					nextBoundary?.sliceStartLine,
-				)
-			: undefined;
-		if (recoveredSource && !recoveredSource.ok) {
+		if (!recoveredSource.ok) {
 			toolDiagnostics.push(recoveredSource.diagnostic);
 		}
-		const sourceLayer = recoveredSource?.ok
+		const sourceLayer = recoveredSource.ok
 			? recoveredSource.sourceLayer
 			: definedObject({
 					line: surface.sourceLine,
@@ -305,14 +348,10 @@ function buildSectionSurfaces(
 						interval.span.endLine,
 					).join("\n")}\n`,
 				});
-		const sectionLine = recoveredSource?.ok
-			? recoveredSource.sourceLayer.line
-			: sourceLine;
-		const sectionSpan = recoveredSource?.ok
-			? recoveredSource.sourceLayer.span
-			: interval.span;
+		const sectionLine = sourceLayer.line ?? sourceLine;
+		const sectionSpan = sourceLayer.span ?? interval.span;
 		const titleSpan =
-			sourceAwareDocument && recoveredSource?.ok
+			sourceAwareDocument && recoveredSource.ok
 				? recoverSourceAwareTitleSpan(sourceAwareDocument, interval.titleSpan)
 				: interval.titleSpan;
 		const metadata = interval.metadata;
@@ -351,51 +390,80 @@ function buildSectionSurfaces(
 		}
 	}
 
-	return { sections, sectionByBlock, headlineExpansions };
+	const title =
+		titleLine === undefined
+			? undefined
+			: sliceOf(titleLine, titleLine, spanForLineText(lineTable, titleLine, 1));
+	if (title && !title.ok) {
+		toolDiagnostics.push(title.diagnostic);
+	}
+	return {
+		sections,
+		sectionByBlock,
+		headlineExpansions,
+		titleSource: title?.ok ? title.sourceLayer : undefined,
+	};
+}
+
+// 逻辑行在源文里的出处：book-entry 经 line origin 回源；单文件的逻辑行就是源行，整份是一个文件。
+type OriginOf = (
+	logicalLine: number,
+) => { readonly relativePath: string; readonly sourceLine: number } | undefined;
+
+function originOfLines(
+	sourceAwareDocument: SourceAwareLogicalDocument | undefined,
+): OriginOf {
+	return sourceAwareDocument
+		? (line) => sourceAwareOriginForLine(sourceAwareDocument, line)
+		: (line) => ({ relativePath: "", sourceLine: line });
+}
+
+// 标题切片的起点（06 号书第 3 章）：metadata 与标题在同一个文件里时从 metadata 起，否则从标题行起。
+function headingSliceBoundary(
+	originOf: OriginOf,
+	logicalHeadingLine: number,
+	logicalMetadataStartLine: number,
+): OriginHeadingBoundary | undefined {
+	const headingOrigin = originOf(logicalHeadingLine);
+	if (!headingOrigin) {
+		return undefined;
+	}
+	const metadataOrigin = originOf(logicalMetadataStartLine) ?? headingOrigin;
+	return {
+		relativePath: headingOrigin.relativePath,
+		headingLine: headingOrigin.sourceLine,
+		sliceStartLine:
+			metadataOrigin.relativePath === headingOrigin.relativePath
+				? metadataOrigin.sourceLine
+				: headingOrigin.sourceLine,
+	};
 }
 
 function buildOriginHeadingBoundaryIndex(
 	blockSurfaces: readonly OfficialBlockSurface[],
 	intervalByBlock: WeakMap<AsciidoctorBlock, SourceInterval>,
-	sourceAwareDocument: SourceAwareLogicalDocument | undefined,
-): OriginHeadingBoundaryIndex | undefined {
-	if (!sourceAwareDocument) {
-		return undefined;
-	}
+	originOf: OriginOf,
+): OriginHeadingBoundaryIndex {
 	const grouped = new Map<string, OriginHeadingBoundary[]>();
 	for (const surface of blockSurfaces) {
-		if (surface.context !== "section") {
+		if (surface.context !== "section" || hasDiagnosticPolicyAncestor(surface)) {
 			continue;
 		}
-		if (hasDiagnosticPolicyAncestor(surface)) {
-			continue;
-		}
-		const logicalHeadingLine = surface.sourceLine;
 		const interval = intervalByBlock.get(surface.block);
-		if (logicalHeadingLine === undefined || !interval) {
+		const boundary =
+			surface.sourceLine === undefined || !interval
+				? undefined
+				: headingSliceBoundary(
+						originOf,
+						surface.sourceLine,
+						interval.span.startLine,
+					);
+		if (!boundary) {
 			continue;
 		}
-		const headingOrigin = sourceAwareOriginForLine(
-			sourceAwareDocument,
-			logicalHeadingLine,
-		);
-		if (!headingOrigin) {
-			continue;
-		}
-		const metadataOrigin =
-			sourceAwareOriginForLine(sourceAwareDocument, interval.span.startLine) ??
-			headingOrigin;
-		const sliceStartLine =
-			metadataOrigin.relativePath === headingOrigin.relativePath
-				? metadataOrigin.sourceLine
-				: headingOrigin.sourceLine;
-		const bucket = grouped.get(headingOrigin.relativePath) ?? [];
-		bucket.push({
-			relativePath: headingOrigin.relativePath,
-			headingLine: headingOrigin.sourceLine,
-			sliceStartLine,
-		});
-		grouped.set(headingOrigin.relativePath, bucket);
+		const bucket = grouped.get(boundary.relativePath) ?? [];
+		bucket.push(boundary);
+		grouped.set(boundary.relativePath, bucket);
 	}
 	return new Map(
 		[...grouped.entries()].map(([relativePath, boundaries]) => [
@@ -409,49 +477,37 @@ function buildOriginHeadingBoundaryIndex(
 	);
 }
 
-function originHeadingBoundaryForSection(
-	index: OriginHeadingBoundaryIndex | undefined,
-	sourceAwareDocument: SourceAwareLogicalDocument | undefined,
-	logicalHeadingLine: number,
-	logicalMetadataStartLine: number,
-): OriginHeadingBoundary | undefined {
-	if (!index || !sourceAwareDocument) {
-		return undefined;
-	}
-	const headingOrigin = sourceAwareOriginForLine(
-		sourceAwareDocument,
-		logicalHeadingLine,
-	);
-	if (!headingOrigin) {
-		return undefined;
-	}
-	const metadataOrigin =
-		sourceAwareOriginForLine(sourceAwareDocument, logicalMetadataStartLine) ??
-		headingOrigin;
-	const sliceStartLine =
-		metadataOrigin.relativePath === headingOrigin.relativePath
-			? metadataOrigin.sourceLine
-			: headingOrigin.sourceLine;
-
+// 同一个文件里，起点在 line 之后的第一个标题切片的起点。
+function nextSliceStartAfter(
+	index: OriginHeadingBoundaryIndex,
+	relativePath: string,
+	line: number,
+): number | undefined {
 	return index
-		.get(headingOrigin.relativePath)
-		?.find(
-			(candidate) =>
-				candidate.sliceStartLine === sliceStartLine &&
-				candidate.headingLine === headingOrigin.sourceLine,
-		);
+		.get(relativePath)
+		?.find((candidate) => candidate.sliceStartLine > line)?.sliceStartLine;
 }
 
-function nextOriginHeadingBoundary(
-	index: OriginHeadingBoundaryIndex | undefined,
-	current: OriginHeadingBoundary | undefined,
-): OriginHeadingBoundary | undefined {
-	if (!index || !current) {
-		return undefined;
-	}
-	return index
-		.get(current.relativePath)
-		?.find((candidate) => candidate.sliceStartLine > current.sliceStartLine);
+// 单文件的标题切片：逻辑行就是源行。
+function singleFileHeadingSlice(
+	lineTable: LineTable,
+	headingLine: number,
+	startLine: number,
+	nextSliceStart: number | undefined,
+): SourceLayer {
+	const endLine = Math.max(
+		startLine,
+		nextSliceStart !== undefined
+			? nextSliceStart - 1
+			: finalAuthoredLine(lineTable),
+	);
+	const span = { startLine, endLine };
+	return {
+		line: headingLine,
+		span,
+		...definedSourceSpan(sourceSpanFromLineSpan(lineTable, span)),
+		raw: `${sourceLines(lineTable, startLine, endLine).join("\n")}\n`,
+	};
 }
 
 function sourceAwareOriginForLine(

@@ -5,7 +5,12 @@ import type {
 	ToolDiagnostic,
 } from "../model";
 import type { LineTable } from "../source-lines";
-import { sourceLines } from "../source-lines";
+import {
+	definedSourceSpan,
+	finalAuthoredLine,
+	sourceLines,
+	sourceSpanFromLineSpan,
+} from "../source-lines";
 import { lookupOriginColumn } from "./column-map";
 import type {
 	LogicalLineRecord,
@@ -310,20 +315,6 @@ export function originPointKey(relativePath: string, line: number): string {
 	return `${relativePath}\n${line}`;
 }
 
-export function recoverSourceAwareDocumentTitleSourceLayer(
-	document: SourceAwareLogicalDocument,
-	logicalTitleSpan: SourceSpan | undefined,
-): SourceAwarePointRecoveryResult | undefined {
-	if (!logicalTitleSpan) {
-		return undefined;
-	}
-	return recoverSourceAwarePointSourceLayer(
-		document,
-		logicalTitleSpan,
-		document.lines[logicalTitleSpan.start.line - 1]?.text ?? "",
-	);
-}
-
 export function recoverSourceAwareSectionSourceLayer(
 	document: SourceAwareLogicalDocument,
 	logicalHeadingLine: number,
@@ -374,7 +365,10 @@ export function recoverSourceAwareSectionSourceLayer(
 			relativePath: headingRecord.origin.relativePath,
 			line: headingRecord.origin.sourceLine,
 			span: lineSpan,
-			...(titleSpan?.sourceSpan ? { sourceSpan: titleSpan.sourceSpan } : {}),
+			// raw、span 与 sourceSpan 描述同一个切片（09 号书第 6 章 SourceLayer）；标题文字的位置另在 titleSpan 上。
+			...definedSourceSpan(
+				sourceSpanFromLineSpan(sourceFile.lineTable, lineSpan),
+			),
 			raw: `${sourceLines(sourceFile.lineTable, startLine, endLine).join("\n")}\n`,
 		},
 	};
@@ -595,17 +589,6 @@ function sourceFileForOrigin(
 	return document.sourceFiles.find(
 		(sourceFile) => sourceFile.absolutePath === origin.absolutePath,
 	);
-}
-
-function finalAuthoredLine(lineTable: LineTable): number {
-	if (
-		lineTable.lines.length > 1 &&
-		lineTable.source.endsWith("\n") &&
-		lineTable.lines.at(-1)?.text === ""
-	) {
-		return lineTable.lines.length - 1;
-	}
-	return lineTable.lines.length;
 }
 
 function recoveryFailure(

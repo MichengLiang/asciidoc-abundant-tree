@@ -233,14 +233,14 @@ Port:: 8080
 		).toBeUndefined();
 	});
 
-	it("does not read a virtual sourcePath when document title raw must degrade without sourceText", () => {
+	it("does not read a virtual sourcePath nor invent raw when the document title carries no slice", () => {
 		const projection = projectAbundantDocumentToRdf12(
 			virtualDocumentWithTitle(),
 			{ documentRoot: "/virtual" },
 		);
 		const root = headingStartingAt(projection.graph, 1).value;
 
-		expectStringTriple(projection.graph, root, "raw", "= root\n");
+		expectNoTriple(projection.graph, root, "raw");
 		expectNumberTriple(projection.graph, root, "startLine", 1);
 		expectNumberTriple(projection.graph, root, "endLine", 1);
 		expectNumberTriple(projection.graph, root, "headingLine", 1);

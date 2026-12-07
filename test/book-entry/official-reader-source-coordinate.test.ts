@@ -4,7 +4,6 @@ import { createAsciidoctorFileAdapter } from "../../src/asciidoctor-file-adapter
 import type { SourceAwareLogicalDocument } from "../../src/book-entry/line-origin-model";
 import { preprocessBookEntryWithOfficialReader } from "../../src/book-entry/official-reader-preprocessor";
 import {
-	recoverSourceAwareDocumentTitleSourceLayer,
 	recoverSourceAwarePointSourceLayer,
 	recoverSourceAwareSectionSourceLayer,
 	recoverSourceAwareSourceLayer,
@@ -484,43 +483,12 @@ describe("book-entry official Reader source coordinate recovery", () => {
 		);
 	});
 
-	it("recovers document title raw from logical text and omits failed title spans", () => {
-		const sourceAwareDocument = makeSectionSourceAwareDocument();
-
-		expect(
-			recoverSourceAwareDocumentTitleSourceLayer(sourceAwareDocument, {
-				start: { line: 2, column: 4 },
-				end: { line: 2, column: 8 },
-			}),
-		).toEqual(
-			expect.objectContaining({
-				ok: true,
-				sourceLayer: expect.objectContaining({
-					raw: "== Intro",
-					relativePath: "chapter.adoc",
-				}),
-			}),
-		);
-		expect(
-			recoverSourceAwareTitleSpan(sourceAwareDocument, {
-				start: { line: 2, column: 4 },
-				end: { line: 99, column: 1 },
-			}),
-		).toBeUndefined();
-	});
-
 	it("omits title recovery when no logical title span exists", () => {
 		const sourceAwareDocument = makeSectionSourceAwareDocument();
 
 		expect(recoverSourceAwareTitleSpan(sourceAwareDocument, undefined)).toBe(
 			undefined,
 		);
-		expect(
-			recoverSourceAwareDocumentTitleSourceLayer(
-				sourceAwareDocument,
-				undefined,
-			),
-		).toBe(undefined);
 	});
 });
 

@@ -4,10 +4,6 @@ import type {
 	AsciidoctorBlock,
 } from "./asciidoctor-adapter";
 import { addAnchorTargets, completeXrefTargetTypes } from "./binding-merge";
-import {
-	recoverSourceAwareDocumentTitleSourceLayer,
-	sourceAwareDocumentForLineTable,
-} from "./book-entry/source-aware-coordinate";
 import { attachHeadingDescriptionMetadata } from "./heading-description-metadata";
 import { readAttributeLists } from "./metadata-parser";
 import type { AbundantDocument, AsciidoctorLayer, ParserInfo } from "./model";
@@ -16,7 +12,7 @@ import { documentTitleLine } from "./official-block-utils";
 import { projectOfficialDocument } from "./official-projector";
 import { completeOfficialSourceLocations } from "./official-source-location";
 import type { SourceIdentityApi } from "./source-identity";
-import { type LineTable, spanForLineText } from "./source-lines";
+import type { LineTable } from "./source-lines";
 import {
 	type HeadlineExpansion,
 	projectSourceSurfaces,
@@ -68,7 +64,7 @@ export async function parseAsciidoctorDocument(
 		toolDiagnostics: sourceSurfaces.toolDiagnostics,
 	});
 	await expandHeadlineAttributes(input, sourceSurfaces.headlineExpansions);
-	const titleSource = documentTitleSource(input);
+	const titleSource = sourceSurfaces.titleSource;
 	const titleText = await documentTitleText(input);
 	const officialProjection = projectOfficialDocument({
 		officialDocument: input.officialDocument,
@@ -151,29 +147,6 @@ async function documentTitleText(input: ParserCoreInput): Promise<string> {
 		[{ owner: input.officialDocument, text: written }],
 	);
 	return expanded ?? written;
-}
-
-function documentTitleSource(input: ParserCoreInput) {
-	const line = documentTitleLine(input.officialDocument);
-	if (line === undefined) {
-		return undefined;
-	}
-	const lineTable = input.lineTable;
-	const sourceSpan = spanForLineText(lineTable, line, 1);
-	const sourceAwareDocument = sourceAwareDocumentForLineTable(lineTable);
-	if (sourceAwareDocument) {
-		const recovered = recoverSourceAwareDocumentTitleSourceLayer(
-			sourceAwareDocument,
-			sourceSpan,
-		);
-		if (recovered?.sourceLayer) {
-			return recovered.sourceLayer;
-		}
-	}
-	return {
-		line,
-		sourceSpan,
-	};
 }
 
 function parserInfo(adapter: AsciidoctorAdapter): ParserInfo {

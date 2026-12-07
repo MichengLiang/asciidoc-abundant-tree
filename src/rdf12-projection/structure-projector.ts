@@ -43,7 +43,6 @@ export type ProjectStructureResourcesInput = {
 	readonly document: AbundantDocument;
 	readonly documentIri: string;
 	readonly relativePath: string;
-	readonly sourceText?: string;
 };
 
 export type HeadingNode = Rdf12NodeIndexEntry["node"];
@@ -123,13 +122,7 @@ function placeHeading(
 		targetType: "section" as const,
 	};
 	if (entry.kind === "document-title") {
-		const sourceText =
-			input.document.mode === "book-entry"
-				? undefined
-				: (input.sourceText ?? input.document.sourceText);
-		const slice = resolveDocumentTitleHeadingSlice(input.document, {
-			...(sourceText !== undefined ? { sourceText } : {}),
-		});
+		const slice = resolveDocumentTitleHeadingSlice(input.document);
 		if (slice === undefined) {
 			return undefined;
 		}
@@ -238,7 +231,9 @@ function projectHeading(
 	addIntegerTriple(graph, iri, "documentOrder", heading.documentOrder);
 	addOptionalIntegerTriple(graph, iri, "childOrder", heading.childOrder);
 	addIntegerTriple(graph, iri, "headingLine", slice.headingLine);
-	addStringTriple(graph, iri, "raw", slice.raw);
+	if (slice.raw !== undefined) {
+		addStringTriple(graph, iri, "raw", slice.raw);
+	}
 	if (heading.kind === "section") {
 		addOptionalLineSpan(graph, iri, "metadata", slice.metadataSpan);
 	}

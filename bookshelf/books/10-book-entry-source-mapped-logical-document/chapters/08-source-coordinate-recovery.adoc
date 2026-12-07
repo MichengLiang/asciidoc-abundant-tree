@@ -12,7 +12,7 @@ Entry file 中的 heading raw 按 entry file 原文恢复。该 raw 可以包含
 
 Included file 中的 heading raw 按 included file 原文恢复。
 
-Heading raw 终点按 origin source file 内的 heading slice 规则确定。Logical document 只提供结构关系，不提供 raw slice source。
+Heading raw 终点按 origin source file 内的 heading slice 规则确定：同一个文件里下一个标题切片的起点之前，没有时到文件里作者写下的最后一行。Logical document 只提供结构关系，不提供 raw slice source。文档标题的 raw 同样按 entry file 原文恢复。single-file 用同一条规则，整份源文件就是唯一的文件（09 号书第 5 章 Section 的 `span`）。
 
 === Xref Occurrence
 

@@ -100,7 +100,8 @@ This chapter owns the target section.
 		expect(anchor.source?.relativePath).toBe(chapterRelativePath);
 		expect(anchor.sourceSpan?.start.line).toBe(8);
 		expect(target.source?.relativePath).toBe(targetRelativePath);
-		expect(target.sourceSpan?.start.line).toBe(4);
+		// 节的 target 位置是它的标题切片，从标题前的 `[#target-origin]` 起。
+		expect(target.sourceSpan?.start.line).toBe(3);
 		expect(paragraph.source?.relativePath).toBe(chapterRelativePath);
 	});
 

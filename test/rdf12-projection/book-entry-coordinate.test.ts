@@ -73,11 +73,14 @@ describe("rdf12 book-entry origin source coordinates", () => {
 			aatTerm("relativePath"),
 			"simple-book/book.adoc",
 		);
-		expect(raw).toBe("= Simple Source-Mapped Book\n");
+		// 入口文件里的标题切片按入口文件原文：include 指令行在里面，被引入文件的内容不在（10 号书「Heading Raw」）。
+		expect(
+			raw.startsWith("= Simple Source-Mapped Book\n:doctype: book\n"),
+		).toBe(true);
+		expect(raw).toContain("include::shared/attributes.adoc[]");
 		expect(raw).not.toContain(
 			":book-entry-shared-attribute: shared attribute value from include",
 		);
-		expect(raw).not.toContain("include::shared/attributes.adoc[]");
 	});
 
 	it("projects book-entry section raw from the origin heading slice", async () => {
