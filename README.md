@@ -169,6 +169,8 @@ pnpm add asciidoc-abundant-tree
 npm install asciidoc-abundant-tree
 ```
 
+The package bundles its own copy of `@asciidoctor/core` (the version reported in the output's `<parser>` line), so it does not install Asciidoctor.js as a dependency and does not interact with a copy your project installs. The bundled copy carries a small patch that records which source lines the official reader consumed for each block and where every line came from; it does not change how Asciidoctor parses or converts a document.
+
 ## CLI
 
 Try it without installing a project dependency:
@@ -381,6 +383,8 @@ pnpm dev samples/reference-links.adoc --json
 pnpm dev samples/reference-links.adoc --format rdf12
 pnpm dev samples/book-entry-demo/book.adoc --mode book-entry --document-root samples/book-entry-demo --format json
 ```
+
+The source-range patch for `@asciidoctor/core` lives in `patches/` and is applied by pnpm (`patchedDependencies` in `pnpm-workspace.yaml`). What it records, why it is bundled, and how to carry it to a new Asciidoctor.js release are specified in the parser spec (`bookshelf/books/09-asciidoc-abundant-tree-parser-spec`, chapter 7 "官方读进的范围" and chapter 11 "带出处的 core").
 
 ## Release State
 

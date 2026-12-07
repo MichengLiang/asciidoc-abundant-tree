@@ -186,7 +186,7 @@ export async function preprocessBookEntryWithOfficialReader(
 		}
 	}
 
-	// 逐条照官方 Reader 的输出登记：每一行带着它的出处（出处补丁），不再由 aat 自己展开、与官方逐行配对。
+	// 逐条照官方 Reader 的输出登记：每一行带着它的出处（出处补丁，09 号书「官方读进的范围」）。
 	const pushes = new Map<number, PushReading>();
 	const mismatches = new Map<number, Mismatch>();
 	let skippingDepth: number | undefined;

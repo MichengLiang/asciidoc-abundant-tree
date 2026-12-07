@@ -1,6 +1,6 @@
 == Official AST 与 Source Surface
 
-解析器流水线分离结构权威和源文本证据。Official AST 决定 block identity 和结构关系；source surface 恢复 raw、metadata、span 和 column。
+解析器流水线分离结构权威和源文本证据。Official AST 决定 block identity 和结构关系，官方读取器给出每个块读进的范围；source surface 在这个范围里恢复 raw、metadata、span 和 column。
 
 === Official AST
 
@@ -12,27 +12,39 @@ Asciidoctor official document 提供 section tree、block context、block parent
 
 Source surface 是 official block 在源文本中的可恢复表面。它包含 block 起点、metadata、content span、full span、title span 和 diagnostics。
 
-`source-interval-resolver` 以 official block source location 为锚点恢复 source interval。Delimiter 查找只能在 official context 已确认的 block 内局部执行。
+`source-interval-resolver` 以 official block source location 为锚点、以官方读进的范围为块的结束恢复 source interval：在锚点之前收集 metadata，在范围之内分出内容区间、标题与列。
+
+=== 官方读进的范围
+
+块从哪一行读到哪一行，官方读取器读的时候就知道：Parser 从读取器一行行取，建完一个块，读取器最后为它读进的那一行就是块的最后一行。官方 4.x 只把起始行记进 source location，结束行随手丢弃。从源文逆推结束行，就要逐句照抄官方认分隔符、读段落、读列表条目的规则，每次升级 core 都要重新核对，抄漏一处，范围便悄悄错开。解析器因此运行在带出处补丁的 core 上（第 11 章「带出处的 core」），补丁让官方把读进的范围交出来：
+
+* `block.sourceRange`：`{ start, end, terminator }`。`start`、`end` 是读取器为这个块读进的第一行与最后一行内容行的出处。经 `Parser.nextBlock` 建出的块都有；列表项、section 与官方合成的块没有。官方为判断段落、列表是否结束，会多读空行、读掉行注释，这些行不算块的最后一行，预处理读掉的指令行也不算。`terminator` 是官方在锚点行上认下的闭合分隔符，不是分隔块时为 null。
+* `listItem.textSourceRange`：列表条目或描述并进文字的那个段落的范围（`ListItem#foldFirst`）。并进以后段落不再是子块，它的范围只能留在条目上。
+* 每一行的出处 `{ file, line }`：读取器读每一行时知道它来自哪个文件的第几行，并把出处带给经 include 推入、选取、表格、markdown 引语与 `a|` 单元格新建的读取器。官方游标的行号有三处取样失准：一次推入的第一行在读之前，游标还停在外层文件上；被引入文件的最后一行在往前看时被退回，记到外层文件的 include 行上；选取有空隙时，行号从第一条选中行逐行累加。出处跟着行走，不随游标取样，三处都准。Book-entry 用它回源（10 号书）。
+
+补丁只记录，不改官方的读法：同一本书经官方 core 与补丁版 core 转出的 HTML 逐字节相同，每个块的 source location 也相同。
+
+没有范围的块，结束行由区间解析器推出：列表项与 section 到下一个兄弟块（连同它的 metadata）之前，没有兄弟时到父块结束；官方合成的块见 xref:官方合成的块[官方合成的块]。
 
 === 分隔符与它的闭合
 
-锚点行是不是开始分隔符，按 Asciidoctor 自己认分隔符的规则判断（Asciidoctor.js 4.4.0 `Parser.isDelimitedBlock`，`packages/core/src/parser.js` 3062 行；分隔符表 `DELIMITED_BLOCKS`，`constants.js` 266 行）。`--` 只有两个字符。四个字符的分隔符可以用它的最后一个字符加长，`------` 与 `|=====` 都是分隔符；作者加长分隔符，通常是为了在块里写一个用短分隔符的示例。fenced code 是 `+```+`，后面可以跟语言名。
+锚点行是不是开始分隔符、闭合分隔符是什么，取官方的认定（`sourceRange.terminator`）。官方认分隔符的规则（Asciidoctor.js 4.4.0 `Parser.isDelimitedBlock`，`packages/core/src/parser.js` 3062 行；分隔符表 `DELIMITED_BLOCKS`，`constants.js` 266 行）：`--` 只有两个字符。四个字符的分隔符可以用它的最后一个字符加长，`------` 与 `|=====` 都是分隔符；作者加长分隔符，通常是为了在块里写一个用短分隔符的示例。fenced code 是 `+```+`，后面可以跟语言名。
 
-一个分隔符能开出的 context 也按官方的表：分隔符自己的 context，加上它允许伪装成的样式。`....` 带 `[source]` 是 listing，`--` 带 `[quote]` 是 quote，fenced code 是 listing。锚点行是分隔符、并且能开出这个块的 context 时，块到第一行与开始行逐字相同的闭合行为止；fenced code 的闭合行是 `+```+`。
+一个分隔符能开出的 context 也按官方的表：分隔符自己的 context，加上它允许伪装成的样式。`....` 带 `[source]` 是 listing，`--` 带 `[quote]` 是 quote，fenced code 是 listing。分隔块到第一行与开始行逐字相同的闭合行为止，fenced code 的闭合行是 `+```+`；这一行就是官方读进的最后一行，内容区间是两行分隔符之间的行。没有闭合行时官方读到文件末尾，最后一行是内容。
 
 === 隐身段落
 
 段落带上 Asciidoctor 的段落样式（`source`、`listing`、`literal`、`pass`、`quote`、`verse`、`example`、`sidebar`、`open`、`abstract`、`partintro` 等，`constants.js` 240 行的 `PARAGRAPH_STYLES`）时，Asciidoctor 用这个段落的行建成该样式的块，不写分隔符（`parser.js` 1004-1009 行，官方把这样的段落记作 cloaked paragraph）。`[source,ts]` 下面直接写一行代码是 listing，`[partintro]` 下面写一段导言是 open 块。
 
-这样的块，锚点行不是分隔符，而是块的第一行源文。区间解析器据此把它读作段落：范围从锚点行起，覆盖官方块的全部源行，不报 `source-interval.delimiter-not-found`。核对第一行时只比可见字符：官方会展开 verbatim 块里的 tab，`indent` 会改行首。锚点行既不是分隔符、也不是块的第一行源文时，坐标与官方块对不上，这条诊断照报：它守着的是坐标漂移，不能因为隐身段落而失去。
+这样的块，锚点行不是分隔符，而是块的第一行源文。区间解析器据此把它读作段落：范围从锚点行到官方读进的最后一行，不报 `source-interval.delimiter-not-found`。核对第一行时只比可见字符：官方会展开 verbatim 块里的 tab，`indent` 会改行首。锚点行既不是分隔符、也不是块的第一行源文时，坐标与官方块对不上，这条诊断照报：它守着的是坐标漂移，不能因为隐身段落而失去。
 
-段落的最后一行，普通段落与隐身段落一样，从锚点行往下数够官方块的源行数。官方读段落时跳过行注释（`//` 开头、但不是 `///`，`reader.js` 543 行），注释行不在块的源行里，段落却没有断开，所以数的时候同样跳过它们；verbatim 块（listing、literal）不跳。
+普通段落与隐身段落的最后一行，都是官方读进的最后一行内容行。官方读段落时跳过行注释（`//` 开头、但不是 `///`，`reader.js` 543 行）：注释行不打断段落，写在段落末尾的注释行也不算段落的最后一行。
 
 === 官方怎样读段落
 
-有几处范围要知道一个段落读到哪一行为止：markdown 引语的范围、列表条目的续行。它们照 Asciidoctor 读段落的规则算（`parser.js` 3024-3053 行 `readParagraphLines`，`reader.js` 513-546 行 `readLinesUntil`）：从段落的第一行往下读，读到空行、`+` 续接行、块分隔符或块属性行就停，停下的那一行不属于段落；在列表里读时，列表标记行也让段落停下。官方读进的行去掉了行尾空白，只有空白的行就是空行。行注释（`//` 开头、但不是 `///`）被跳过：它不打断段落，也不是读进的行，所以段落的最后一行是最后一条读进的行。
+段落读到哪一行为止，取官方读进的范围：markdown 引语的范围是 quote 块的范围，列表条目与描述的续行是条目的 `textSourceRange`。官方读段落的规则（`parser.js` 3024-3053 行 `readParagraphLines`，`reader.js` 513-546 行 `readLinesUntil`）：从段落的第一行往下读，读到空行、`+` 续接行、块分隔符或块属性行就停，停下的那一行不属于段落；在列表里读时，列表标记行也让段落停下。官方读进的行去掉了行尾空白，只有空白的行就是空行。行注释（`//` 开头、但不是 `///`）被跳过：它不打断段落，也不是读进的行，所以段落的最后一行是最后一条读进的行。`test/official-paragraph.test.ts` 用官方 `readParagraphLines` 的读法逐条核对补丁给出的结束行。
 
-markdown 引语的范围就是官方读进的这个段落，不由它的子块决定。子块可能是列表，列表没有自己的结束线索，只能由它所在的块给出。
+markdown 引语的范围就是官方读进的这个段落，不由它的子块决定。
 
 === 段落写法的引语
 
@@ -43,9 +55,9 @@ markdown 引语的范围就是官方读进的这个段落，不由它的子块�
 
 两种都不写分隔符。区间解析器认它们的方法与隐身段落相同：锚点行是块的第一行源文，只是核对之前先去掉官方从这一行删掉的引号或前缀。空气引号去掉开头的 `"`；内容只有一行时，这一行也是被去掉结尾 `"` 的那一行，结尾的 `"` 一并去掉。markdown 引语去掉 `> `。范围是官方读进的整个段落（xref:官方怎样读段落[官方怎样读段落]）：从锚点行起，覆盖内容的行、被取走的出处行，以及 markdown 引语里只有 `>` 的行。内容区间到最后一行内容为止，不含出处行，也不含末尾只有 `>` 的行。两种写法取走的出处行，官方都替换其中的 xref，所以出处行里的 xref 产生 occurrence，收下它的是这个 quote 块，文字是出处行去掉 `-- ` 以后的部分；写在属性列表里的出处（`[quote, 某人, 某书]`）官方不替换，不产生 occurrence。
 
-Markdown 引语的子块坐标要换算。官方为去掉前缀的行新建的 Reader 不带游标（`parser.js` 1119 行；Ruby 版 Asciidoctor 2.0.26 同样如此），子块的 source location 没有文件，行号从这个 Reader 的第一行数起。去掉前缀不改变行数，官方读段落时跳过的行注释也不在这些行里，所以第 _n_ 行就是从引语的锚点行往下、跳过行注释数到的第 _n_ 行源文。解析器在给合成的块补坐标的同一处（xref:官方合成的块[官方合成的块]）把它们换算成引语所在文件的源行；引语里再嵌套的块一并换算，嵌套的 markdown 引语，它的子块从它自己的锚点行数起。换算之后，引语的子块与正文里的块一样遍历、投影与扫描。上游不改这一行为：markdown 引语不是 AsciiDoc 的正式写法，只是简单文档的便利写法，依赖行号的工具不该用它（https://github.com/asciidoctor/asciidoctor/issues/4891[asciidoctor#4891]，以不修关闭）。作者照样会写，所以这里的换算是长期的。
+Markdown 引语的子块坐标要换算。官方为去掉前缀的行新建的 Reader 不带游标（`parser.js` 1119 行；Ruby 版 Asciidoctor 2.0.26 同样如此），子块的 source location 没有文件，行号从这个 Reader 的第一行数起。去掉前缀不改变行数，官方读段落时跳过的行注释也不在这些行里，所以第 _n_ 行就是从引语的锚点行往下、跳过行注释数到的第 _n_ 行源文。解析器在给合成的块补坐标的同一处（xref:官方合成的块[官方合成的块]）把它们换算成引语所在文件的源行；引语里再嵌套的块一并换算，嵌套的 markdown 引语，它的子块从它自己的锚点行数起。子块读进的范围（xref:官方读进的范围[官方读进的范围]）带着出处，已经是源行，不经这一换算。换算之后，引语的子块与正文里的块一样遍历、投影与扫描。上游不改这一行为：markdown 引语不是 AsciiDoc 的正式写法，只是简单文档的便利写法，依赖行号的工具不该用它（https://github.com/asciidoctor/asciidoctor/issues/4891[asciidoctor#4891]，以不修关闭）。作者照样会写，所以这里的换算是长期的。
 
-引语里的块，官方读到的是去掉前缀的行：套在几层 markdown 引语里，就去掉几个 `> `。区间解析器对它们的结构判断都按官方读到的行做：锚点行是不是分隔符、闭合行在哪里、第一行源文是否对得上、段落在哪里断开、哪些是块属性行，以及上面说的 markdown 引语本身的认法。所以 `> ====` 是 example 的分隔符，`> ____` 是分隔的 quote，不是又一层 markdown 引语；外层只有 `>` 的行对内层引语是空行，内层的段落在那里结束。span、列号与诊断位置仍取源行。引语里的块属性行记下的是官方读到的那一行。引语里的表格，`a|` 单元格里的块同样换算；普通单元格不是块，没有 source location 可补，它带的行号与表格读自同一个 Reader，按表格的换算取源行。
+引语里的块，官方读到的是去掉前缀的行：套在几层 markdown 引语里，就去掉几个 `> `。区间解析器对它们的判断都按官方读到的行做：第一行源文是否对得上、哪些是块属性行，以及上面说的 markdown 引语本身的认法；分隔符与段落在哪里断开由官方读进的范围给出，官方读的本来就是这些行。所以 `> ====` 是 example 的分隔符，`> ____` 是分隔的 quote，不是又一层 markdown 引语；外层只有 `>` 的行对内层引语是空行，内层的段落在那里结束。span、列号与诊断位置仍取源行。引语里的块属性行记下的是官方读到的那一行。引语里的表格，`a|` 单元格里的块同样换算；普通单元格不是块，没有 source location 可补，它带的行号与表格读自同一个 Reader，按表格的换算取源行。
 
 === 官方合成的块
 
@@ -60,13 +72,13 @@ Asciidoctor 在两处新建没有 source location 的块，都出现在部（par
 
 Asciidoctor 读表格时，先读到闭合分隔符为止、去掉其中的行注释，再把剩下的行交给一个新的读取器，游标是开始分隔符的下一行（`parser.js` 1258-1268 行）。新读取器逐行累加行号，被去掉的注释行不占编号，所以注释之后的单元格行号偏小，每有一行注释就少一行。`a|` 单元格的内嵌文档接着单元格的游标读（`table.js` 399、446 行），里面的块同样偏小。上游把它当作处理器的已知限制，不改（https://github.com/asciidoctor/asciidoctor/issues/4893[asciidoctor#4893]，以不修关闭），所以下面的换算是长期的。
 
-解析器在给合成的块补坐标的同一处换算：表格读出的第 _n_ 行，是从开始分隔符的下一行往下、跳过表格视图里的行注释数到的第 _n_ 行源文。读取器嵌套时逐层叠加：markdown 引语里的表格，引语的读取器先按外层视图跳过一次注释，表格的读取器再按引语里的视图跳过一次；`a|` 单元格里的表格，在外层表格的编号上再跳过自己视图里的注释。
+解析器在给合成的块补坐标的同一处换算：表格读出的第 _n_ 行，是从开始分隔符的下一行往下、跳过表格视图里的行注释数到的第 _n_ 行源文。读取器嵌套时逐层叠加：markdown 引语里的表格，引语的读取器先按外层视图跳过一次注释，表格的读取器再按引语里的视图跳过一次；`a|` 单元格里的表格，在外层表格的编号上再跳过自己视图里的注释。`a|` 单元格里的块读进的范围带着出处，是准确的源行，不经这一换算。
 
 === 结构权威规则
 
 源码扫描不得创建 official AST 中不存在的 section、listing、table、literal、pass 或 open block。
 
-源码扫描补充 metadata、raw、line span、column span、局部 delimiter confirmation 和 fallback diagnostic。
+块的起止行、是否分隔块取官方读进的范围。源码扫描补充 metadata、raw、column span 和 fallback diagnostic。
 
 Fallback 必须锚定 official block。没有 official block 锚点时，解析器不得用全文件正则制造结构。
 

@@ -37,18 +37,19 @@ asciidoc-abundant-tree
 
 `src/asciidoctor-adapter.ts` 承载 `@asciidoctor/core` 和 HTML fragment parser 的直接调用，包括加载时交给官方的探测用转换器与 xref 探测（第 7 章 Xref 由官方认定）。`src/xref-recognition.ts` 把扫描器交出的文字区域交给 adapter 探测，用官方认下的 xref 造出 occurrence。
 
-Adapter 只经由 `@asciidoctor/core` 4.x 的公开导出与它自带的类型调用 Asciidoctor，不探测运行时、不调用转译出来的内部方法。
+Adapter 只经由 `@asciidoctor/core` 4.x 的公开导出与它自带的类型调用 Asciidoctor，加上出处补丁交出的字段（本章「带出处的 core」），不探测运行时、不调用转译出来的内部方法。
 
 `AbundantDocument` 里的缺值一律省略字段，不出现 `null`。4.x 的 `getTitle()`、`getStyle()`、`getAttribute()` 缺值时返回 `null`（`getId()` 返回 `undefined`），读取它们的地方按类型把 `null` 当作缺值。
 
 解析器里有一类做法不是在弥补接口，而是 Asciidoctor 本身的语义，换 Asciidoctor 版本时保留：
 
-* 逐行来源由解析器与官方 Reader 的输出逐行配对得出（10 号书）：sourcemap 只记块的起始行与文件；Reader 一次推入的行号从第一条选中行逐行累加，选取有空隙时与源行不符；一次推入的第一行在读之前，游标还在外层文件上。
 * 行内 anchor 由解析器扫描源文本：Asciidoctor 的行内处理是替换，不产生带位置的行内节点。行内 xref 的有无与指向取自官方替换时新建、交给转换器的 xref 节点，位置由扫描器给出，二者用哨兵对上（第 7 章 Xref 由官方认定）。
-* 块的结束行由 source interval resolver 恢复：official source location 只有起始行。
 * 部导言里官方新建的开放块与段落没有 source location，解析器照官方给合成 preamble 补坐标的做法补上（第 7 章「官方合成的块」）。
-* 分隔符按官方的认法判断，逐句移植 `Parser.isDelimitedBlock`：`Parser` 不在公开导出里（第 7 章「分隔符与它的闭合」）。
-* 扫描器照抄官方的 `InlineXrefMacroRx`（`rx.js` 746 行）定出 xref 候选的结束处：`rx` 不在公开导出里，理由与移植 `isDelimitedBlock` 相同。
+* 扫描器照抄官方的 `InlineXrefMacroRx`（`rx.js` 746 行）定出 xref 候选的结束处：`rx` 不在公开导出里。
+
+块的起止行、分隔符的认定与逐行来源不在这一类：它们是官方读取器读的时候就知道的事实，由出处补丁交出（第 7 章「官方读进的范围」），解析器不照抄官方的读法。
+
+本书引用的 Asciidoctor.js 源码行号都指官方发布的版本，不计补丁加进的行。
 
 `src/parser.ts` 编排文件读取、official parse、source surface projection、official projection、target/xref merge 和 `AbundantDocument` 构造。
 
@@ -58,7 +59,7 @@ Adapter 只经由 `@asciidoctor/core` 4.x 的公开导出与它自带的类型�
 
 `src/official-source-location.ts` 在遍历之前补上官方合成块的 source location。
 
-`src/official-delimiter.ts` 照官方的认法判断分隔符与它的闭合行。
+`src/official-paragraph.ts` 读出列表条目与描述并进的文字范围（`textSourceRange`），按官方的 `DescriptionListRx` 切出术语与分隔符。
 
 `src/source-interval-resolver.ts` 从 official block anchor 恢复 source interval。
 
@@ -72,9 +73,21 @@ Adapter 只经由 `@asciidoctor/core` 4.x 的公开导出与它自带的类型�
 
 === 依赖边界
 
-解析器运行依赖 `@asciidoctor/core` 4.x 和 HTML fragment parser。解析器不引入站点生成器、数据库、UI 框架或部署工具。
+解析器运行依赖带出处补丁的 `@asciidoctor/core` 4.x（打进 dist，见下节）和 HTML fragment parser。解析器不引入站点生成器、数据库、UI 框架或部署工具。
 
 每个 parser 运行依赖都必须服务本对象。相邻工具需要的依赖不得进入 parser 运行依赖。
+
+=== 带出处的 core
+
+解析器运行在打了出处补丁的 `@asciidoctor/core` 上，补丁交出的字段见第 7 章「官方读进的范围」。
+
+补丁是 `patches/@asciidoctor__core@<版本>.patch`，由 pnpm 的 `patchedDependencies`（`pnpm-workspace.yaml`）在安装时打上，锁文件记下它的哈希。它改 core 的 `src/` 里四个文件：`reader.js` 维护每一行的出处与已读记录，选取过滤交出真正选中的源行号；`parser.js` 在建完块时挂上 `sourceRange`，把出处交给新建的读取器；`table.js` 把出处交给 `a|` 单元格；`list.js` 在 `foldFirst` 时留下 `textSourceRange`。补丁只记录、不改读法：aat 的忠实来自它与书架构建、网页渲染所用的官方 core 读法相同，读法一改，这个根基就没有了。核对办法是把同一批书分别经官方 core 与补丁版 core 转成 HTML，逐字节相同。
+
+改动只有一百多行，一个补丁文件跟着 aat 仓库走，不另开 fork 仓库。上游对行号跟踪的立场是等 AsciiDoc 规范的 ASG 落地时再处理（https://github.com/asciidoctor/asciidoctor/issues/4907[asciidoctor#4907]），不会为下游改，所以补丁是长期的。
+
+补丁只在本仓库安装时生效，装 aat 的人从 npm 拿到的是官方 core。所以 tsdown 把补丁版 core 打进 aat 的 dist，`@asciidoctor/core` 是开发依赖，用户的依赖树里没有它。aat 交出的 `AbundantDocument` 是纯数据，include 解析器经 aat 的 API 登记，与用户自己装的 core 互不相干。core 发布的浏览器构建是预先打好的，不带补丁：aat 的浏览器入口与 `apps/projection-teacher` 的 Vite 都从补丁版 core 的 `src/browser.js` 打包，二者共用 `scripts/patched-core.ts` 的别名与两个桩，与 core 自己的 rollup 配置一样换掉只在 Node 里用的模板转换器与 highlight.js 构建期模块。core 的模块放进单独的分块，文件名以 `asciidoctor-core-` 开头；浏览器冒烟测试据此放行 core 里按需加载的 `node:` 导入，aat 自己的代码带 `node:` 导入仍然失败。
+
+升级 core 时，在 asciidoctor.js 仓库新版本的标签上三方合并旧补丁（`git apply --3way`），解决冲突，再用 `pnpm patch` 与 `pnpm patch-commit` 生成新版本的补丁。补丁贴着官方读行的地方写，冲突通常只是旁边一行的写法变了。合完以后由测试先核对补丁：`test/official-paragraph.test.ts` 用官方 `readParagraphLines` 的读法核对补丁给出的结束行，`test/book-entry/selected-include-official-parity.test.ts` 核对选取引入里每一行的出处；再做 HTML 逐字节对照与裁判比对。
 
 === 提交边界
 

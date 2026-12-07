@@ -149,8 +149,8 @@ describe("book-entry official Reader preprocessor", () => {
 			documentRoot: root,
 		});
 
-		// 0.8.2 逐行配对时把官方读掉的指令行也算了一行，从第一条条件指令起整体错位：Hidden. 出现、正文重复、
-		// xref 报了两次，没有诊断。
+		// 守着的错位：把官方读掉的条件指令行也算作一行源文时，从第一条条件指令起整体错开，Hidden. 出现、正文重复、
+		// xref 报两次，且没有诊断。
 		expect(document.sourceText ?? "").not.toContain("Hidden.");
 		expect(
 			(document.sourceText ?? "").match(/After the conditionals/gu),

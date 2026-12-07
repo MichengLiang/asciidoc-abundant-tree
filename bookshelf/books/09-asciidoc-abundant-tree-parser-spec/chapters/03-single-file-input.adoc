@@ -45,7 +45,7 @@ await loadFile(sourcePath, {
 
 `safe: "secure"` 支持 single-file 边界。include directive 在该模式下不会展开为外部文件内容。`sourcemap: true` 提供 official source location。`to_file: false` 避免输出文件副作用。
 
-Asciidoctor source location 不独立定义完整 source span。解析器必须用源文本 line table 恢复 metadata、raw、content span 和 column span。
+Asciidoctor source location 只记块的起始行。块的结束行取官方读进的范围（第 7 章「官方读进的范围」）；解析器用源文本 line table 恢复 metadata、raw、content span 和 column span。
 
 === 外部 source location
 

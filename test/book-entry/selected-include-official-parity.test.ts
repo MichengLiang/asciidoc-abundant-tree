@@ -230,7 +230,7 @@ describe("source coordinates after a selected include", () => {
 			"= T\n:doctype: book\n\ninclude::cond.adoc[tag=x]\n\n== 乙\n\n正文。\n",
 		);
 		// 选中区域里的条件块被官方 Reader 吃掉：行号从首条选中行逐行累加的官方游标在这里错开，每行的出处不受影响
-		// （出处补丁按行携带；从前 aat 自己算行集、与官方逐行配对，这里只能降级）。
+		// （出处补丁按行携带）。
 		writeFixture(
 			"conditional-in-tag/cond.adoc",
 			"// tag::x[]\nbefore\nifdef::never[]\nhidden\nendif::[]\nshown\n// end::x[]\n",

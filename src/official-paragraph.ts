@@ -4,7 +4,7 @@ import { type LineTable, lineText } from "./source-lines";
 
 // 列表条目与描述的文字读到哪里，取官方读进的范围（出处补丁）：官方把紧挨着的续行读成段落，再并进条目的文字
 // （parser.js 2016-2021 行，ListItem#foldFirst），补丁在并进时把那个段落的范围留在条目上（textSourceRange）。
-// 紧挨着的是不是段落、metadata 读到哪一行、段落在哪里停，都由官方定，这里不再移植它的读法。
+// 紧挨着的是不是段落、metadata 读到哪一行、段落在哪里停，都由官方定。
 
 // rx.js 340 行：术语与分隔符照官方 DescriptionListRx 取，术语里可以带不跟空白的 `::`（如 `std::string`）。
 const DescriptionListRx =
