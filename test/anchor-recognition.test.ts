@@ -4,7 +4,8 @@ import { parseAbundantTree, rdf12 } from "../src/index";
 import { writeFixture } from "./helpers";
 import { aatTerm } from "./rdf12-projection/helpers/graph-matchers";
 
-// 09 号书「Anchor Occurrence」：锚点照 Asciidoctor 4.4.0 rx.js 的 InlineAnchorScanRx 与 InlineBiblioAnchorRx 识别。
+// 09 号书「Anchor Occurrence」：锚点照 Asciidoctor 4.4.0 转换时认下的（InlineAnchorRx 与 InlineBiblioAnchorRx）。
+// bibliography 以外的 [[[id]]]，官方转换成 [ 加锚点 id 加 ]（网页上有 <a id="id">），是锚点。
 const source = [
 	"= Anchors",
 	"",
@@ -12,7 +13,7 @@ const source = [
 	"",
 	"Cites <<parnas1972>> and <<inline-one>>.",
 	"Inline [[inline-one]]anchor, escaped \\[[escaped-one]] and anchor:macro-one[Macro].",
-	"Not anchors: [[1digit]], \\anchor:escaped-macro[] and [[[outside-bibliography]]].",
+	"Not anchors: [[1digit]], \\anchor:escaped-macro[]; an anchor: [[[outside-bibliography]]].",
 	"",
 	"* [[[not-a-bibliography]]] a plain list item.",
 	"",
@@ -40,6 +41,8 @@ describe("anchor recognition", () => {
 		).toEqual([
 			[["inline-one"], "double-bracket", undefined, "_body"],
 			[["macro-one"], "macro", "Macro", "_body"],
+			[["outside-bibliography"], "double-bracket", undefined, "_body"],
+			[["not-a-bibliography"], "double-bracket", undefined, "_body"],
 			[["parnas1972"], "bibliography", undefined, "_references"],
 			[["knuth1984"], "bibliography", "Knuth", "_references"],
 		]);

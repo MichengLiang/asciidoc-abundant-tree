@@ -86,7 +86,7 @@ Fallback 必须锚定 official block。没有 official block 锚点时，解析�
 
 Inline occurrence scanner 按 official block context 扫描。
 
-Paragraph、带 macros substitutions 的 prose block 和可扫描 table prose 产生 xref 或 anchor occurrence。Listing、literal、pass-through 和 fenced code content 不产生 xref 或 anchor occurrence。
+Paragraph、带 macros substitutions 的 prose block 和可扫描 table prose 产生 xref 或 anchor occurrence。Listing、literal、pass-through 和 fenced code content 默认不产生 xref 或 anchor occurrence；它们的 `subs` 含 macros 时照样产生。
 
 解析器按 official block context 决定扫描、递归还是跳过。Asciidoctor.js 4.4.0 的块 context 以 HTML5 转换器的 `convert_*` 方法为全集（`packages/core/src/converter/html5.js`），归类如下：
 
@@ -104,7 +104,7 @@ Paragraph、带 macros substitutions 的 prose block 和可扫描 table prose �
 
 |跳过
 |listing、literal、pass、stem
-|内容不做 macros 替换。
+|内容默认不做 macros 替换。作者用 `subs` 打开了 macros 时（`[subs=+macros]`、`subs=normal`），官方照样替换其中的宏，块按扫描归类；判断按官方节点实际的替换列表（`getSubstitutions()`），不按种类查表。这样的块由自己扫，外层的块不再扫它的行。
 
 |跳过
 |thematic_break、page_break、toc、image、audio、video、floating_title

@@ -30,11 +30,13 @@ export function officialBlockPolicy(
 		case "section":
 		case "ulist":
 			return "recurse";
+		// 内容默认不做 macros 替换；作者用 subs 打开了 macros（[subs=+macros]、subs=normal）时，官方照样替换其中的宏，
+		// 按官方节点实际的替换列表扫。
 		case "listing":
 		case "literal":
 		case "pass":
 		case "stem":
-			return "skip";
+			return block.getSubstitutions?.()?.includes("macros") ? "scan" : "skip";
 		// 没有内容的块（内容模型 empty）。块标题与属性行是 metadata，照样扫；带 ID 的登记为目标。
 		case "thematic_break":
 		case "page_break":

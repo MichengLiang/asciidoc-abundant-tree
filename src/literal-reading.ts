@@ -56,13 +56,10 @@ export function finishLiteralReading(
 			literalSection(node, input.lineTable, document, renamed);
 		}
 		if (node.kind === "discreteHeading") {
-			const anchor = sectionAnchorId(lineText(input.lineTable, node.line));
-			node.ids = [
-				...new Set([
-					...(node.metadata ?? []).flatMap((item) => item.ids ?? []),
-					...(anchor === undefined ? [] : [anchor]),
-				]),
-			];
+			node.ids = headingIds(
+				node.metadata,
+				lineText(input.lineTable, node.line),
+			);
 		}
 		if (node.kind === "include") {
 			node.attributes = {
@@ -205,10 +202,17 @@ function literalTitle(
 		input.attributeLists,
 	).map((surface) => surface.node);
 	metadata.forEach(readMetadata);
+	// 文档标题末尾的 [[id]] 官方总是摘下；metadata 里写了 ID 时文档的 ID 取后者，末尾的那个就不是任何东西的 ID
+	// （parser.js parseDocumentHeader）。
+	const written = metadataId(metadata);
+	const anchor = sectionAnchorId(lineText(input.lineTable, line));
+	const ids =
+		written !== undefined ? [written] : anchor !== undefined ? [anchor] : [];
 	return definedObject({
 		kind: "title",
 		text: stripSectionAnchor(raw),
 		line,
+		ids,
 		metadata: metadata.length > 0 ? metadata : undefined,
 		source: input.titleSource,
 		asciidoctor: definedObject({
@@ -233,7 +237,31 @@ function sectionAnchorId(line: string): string | undefined {
 	return match && !match[1] ? match[2] : undefined;
 }
 
-// 节的 ID 是作者写下的全部 ID：metadata 里的与标题末尾的 [[id]]。官方生成的 ID 不是写下的字，不交出，idOrigin 照旧标着。
+// 节的 ID 是 Asciidoctor 认下的、作者写下的 ID（09 号书第 13 章）：metadata 里最后写下的那个 ID（官方读 metadata 时
+// 后写的 id 盖掉先写的，[[a]] 再 [#c] 只有 c 是），加上标题末尾的 [[id]]（metadata 里没有 ID 时官方把它摘下作节的 ID，
+// 有 ID 时它留在标题里成为行内锚点，两样都是）。官方生成的 ID 不是写下的字，不交出，idOrigin 照旧标着。
+export function headingIds(
+	metadata: readonly MetadataNode[] | undefined,
+	titleLine: string | undefined,
+): string[] {
+	const written = metadataId(metadata);
+	const anchor =
+		titleLine === undefined ? undefined : sectionAnchorId(titleLine);
+	return [
+		...new Set([
+			...(written === undefined ? [] : [written]),
+			...(anchor === undefined ? [] : [anchor]),
+		]),
+	];
+}
+
+// 官方认下的 metadata ID：按行读，后写的盖掉先写的。
+function metadataId(
+	metadata: readonly MetadataNode[] | undefined,
+): string | undefined {
+	return (metadata ?? []).flatMap((node) => node.ids ?? []).at(-1);
+}
+
 function literalSection(
 	section: SectionNode,
 	lineTable: LineTable,
@@ -242,15 +270,10 @@ function literalSection(
 ): void {
 	const before = section.ids[0];
 	const officialId = section.asciidoctor?.resolvedId;
-	const anchor =
-		section.line === undefined
-			? undefined
-			: sectionAnchorId(lineText(lineTable, section.line));
-	const ids = [
-		...(section.metadata ?? []).flatMap((node) => node.ids ?? []),
-		...(anchor === undefined ? [] : [anchor]),
-	];
-	section.ids = [...new Set(ids)];
+	section.ids = headingIds(
+		section.metadata,
+		section.line === undefined ? undefined : lineText(lineTable, section.line),
+	);
 	section.title = stripSectionAnchor(section.title);
 	if (before !== undefined) {
 		renamed.set(before, section.ids[0]);
@@ -361,6 +384,8 @@ function literalMetadata(
 	if (typeof first === "string") {
 		const shorthand = parseStyleShorthand(first);
 		style = shorthand.style ?? style;
+		// 官方先拆命名属性、再拆简写，简写的 #id 盖掉 id=。
+		if (shorthand.ids.length > 0) ids.splice(0, ids.length);
 		ids.unshift(...shorthand.ids);
 		roles.unshift(...shorthand.roles);
 		options.unshift(...shorthand.options);

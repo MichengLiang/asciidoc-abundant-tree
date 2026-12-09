@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { rdf12 } from "./index";
 import type { OutputFormat, ParseAbundantTreeOptions } from "./model";
 import { parseAbundantTree } from "./parser";
@@ -337,6 +338,22 @@ function formatError(error: unknown): string {
 	return "Unknown error";
 }
 
+// 被直接运行时才跑 CLI。经符号链接运行（pnpm 的 link: 把包链进 node_modules）时，argv[1] 是链接路径，
+// import.meta.url 是真实路径，两边都取真实路径再比。
+export function isDirectRun(
+	argvPath: string | undefined,
+	moduleUrl: string = import.meta.url,
+): boolean {
+	if (argvPath === undefined) {
+		return false;
+	}
+	try {
+		return realpathSync(argvPath) === realpathSync(fileURLToPath(moduleUrl));
+	} catch {
+		return false;
+	}
+}
+
 /* c8 ignore start */
 async function startServing(args: string[]): Promise<CliResult> {
 	try {
@@ -348,7 +365,7 @@ async function startServing(args: string[]): Promise<CliResult> {
 	return { code: 0, stdout: "", stderr: "" };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectRun(process.argv[1])) {
 	const args = process.argv.slice(2);
 	const result = args.includes("--serve")
 		? await startServing(args)

@@ -74,6 +74,8 @@ export type TitleNode = NodeBase & {
 	text: string;
 	// literal mode：标题所在的行，与官方读文档头之前确认读掉的 metadata 行。
 	line?: number;
+	// literal mode：Asciidoctor 认下的、作者写下的文档 ID（metadata 里最后写下的，没有时取标题末尾的 [[id]]）。
+	ids?: string[];
 	metadata?: MetadataNode[];
 };
 
@@ -239,7 +241,7 @@ export type DiscreteHeadingNode = NodeBase & {
 	// 官方的原始标题，去掉末尾的锚点。
 	title: string;
 	line: number;
-	// 作者写下的 ID：metadata 里的与标题末尾的 [[id]]；官方生成的不放。
+	// Asciidoctor 认下的、作者写下的 ID：metadata 里最后写下的那个，加标题末尾的 [[id]]；官方生成的不放。
 	ids: string[];
 	metadata?: MetadataNode[];
 	span?: LineSpan;

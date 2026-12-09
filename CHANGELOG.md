@@ -6,10 +6,17 @@ This project uses semantic versioning after `0.1.0`.
 
 ## Unreleased
 
+### Fixed
+
+- Xrefs inside a listing or literal block whose `subs` include macros (`[subs=+macros]`, `subs=normal`) are now found: whether a block's text is scanned follows the block's actual substitutions instead of its kind (book 09, chapter 7).
+- `[[[id]]]` outside a bibliography list is an inline anchor, as Asciidoctor converts it (`[` + anchor `id` + `]`); it used to be skipped (book 09, chapter 8).
+- The CLI did nothing when run through a symbolic link (as `pnpm`'s `link:` installs it): it now compares real paths to decide whether it was run directly.
+
 ### Added
 
 - Literal mode: `parseAbundantTree({ sourcePath, sourceText, mode: "literal" })` and `--mode literal` read one file as written. Includes are not expanded: an include line in the body becomes an `include` node (`line`, `raw`, `target`, `attrlist`, and the `metadata` written above it); conditional directives are recorded and both branches are read; `:leveloffset:` is recorded and has no effect; titles are the official raw titles, a section's `ids` are every ID the author wrote (above the title and at its end), attrlists also give `style` and `options` without substituting attributes, description lists stay in the section's children instead of becoming `descriptionMetadata`, and every directive is listed in the document's `directives`. Values Asciidoctor evaluated (converted titles, substituted attribute values, generated IDs, xref `refid`/`href`) are not handed out. Asciidoctor's log goes to `toolDiagnostics`. The bundled core patch gains a `literal` load option (off by default; with it off, 21 books still convert to HTML byte-identical to the official core). Specified in book 09, chapter 13.
 - In literal mode every discrete heading (`[discrete]`, `[float]`) is a `discreteHeading` node in its block sequence (`title`, `line`, the author's `ids`, `metadata`, `span`), with or without an ID; and an `include` node, like every `include` entry in `directives`, carries `target` and `attributes`: the bracket text split by Asciidoctor's `parseAttributes` without substituting attributes (positional ones keyed `"1"`, `"2"`; `opts=` read as `<name>-option`, as Asciidoctor does).
+- In literal mode a section's, a discrete heading's and the document title's `ids` are the IDs Asciidoctor recognizes: the last ID written above the title (a later one overrides an earlier one, so `[[a]]` then `[#c]` gives only `c`), plus a trailing `[[id]]` on a section or discrete heading; the document title gets `ids` too. A description list item's `span` ends at the last line Asciidoctor read for it, including blocks attached to or nested in its description.
 - `asciidoc-abundant-tree --serve --mode literal` reads one `{"path", "text"}` request per stdin line and answers each with one stdout line `{"path", "document"}` or `{"path", "error"}`, so a batch of files pays Node's start-up once.
 
 ## 0.9.0 - 2026-12-07

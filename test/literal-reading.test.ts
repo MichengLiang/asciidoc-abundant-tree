@@ -451,7 +451,7 @@ describe("literal mode: written text", () => {
 		});
 	});
 
-	it("takes the section ids written above the title and at its end", async () => {
+	it("takes the section ids Asciidoctor recognizes: the last one written above the title and the one at its end", async () => {
 		const document = await read(
 			[
 				"= 书",
@@ -464,6 +464,9 @@ describe("literal mode: written text", () => {
 				"== 乙",
 				"",
 				"== 丙 [[e, 参考]]",
+				"",
+				"[#s1, id=s2]",
+				"== 丁",
 			].join("\n"),
 		);
 
@@ -475,8 +478,11 @@ describe("literal mode: written text", () => {
 			]),
 		).toEqual([
 			["甲", ["a", "b"], "source"],
-			["乙", ["c", "d"], "source"],
+			// [[c]] 再 [#d]：官方只认后写的 d，c 不是任何东西的 ID。
+			["乙", ["d"], "source"],
 			["丙", ["e"], "source"],
+			// 官方先拆命名属性、再拆简写：#s1 盖掉 id=s2。
+			["丁", ["s1"], "source"],
 		]);
 		expect(sections(document)[1]?.metadata?.[1]).toMatchObject({
 			ids: ["d"],
@@ -527,10 +533,12 @@ describe("literal mode: written text", () => {
 
 	it("gives the document title its line and the metadata read before it", async () => {
 		const document = await read(
-			["// 注释", "[#top]", "= 书", "", "正文"].join("\n"),
+			["// 注释", "[#top]", "= 书 [[gone]]", "", "正文"].join("\n"),
 		);
 
-		expect(document.title).toMatchObject({ text: "书", line: 3 });
+		// 文档标题末尾的锚点官方总是摘下；metadata 里写了 ID 时文档的 ID 是后者。
+		expect(document.title).toMatchObject({ text: "书", line: 3, ids: ["top"] });
+		expect((await read("= 书 [[t3]]\n")).title?.ids).toEqual(["t3"]);
 		expect(
 			document.title?.metadata?.map((item) => [item.raw, item.ids]),
 		).toEqual([["[#top]", ["top"]]]);
@@ -551,6 +559,123 @@ describe("literal mode: written text", () => {
 		);
 		expect(stderr).not.toHaveBeenCalled();
 		stderr.mockRestore();
+	});
+});
+
+describe("literal mode: what Asciidoctor substitutes", () => {
+	it("extends a description list item to the last line read for it, nested lists included", async () => {
+		const document = await read(
+			[
+				"= 书",
+				"",
+				"== 节",
+				"",
+				"键:: 第一行",
+				"* 甲",
+				"* 乙",
+				"",
+				"术语::",
+				"说明",
+				"*** End",
+				"",
+				"后:: 有挂件",
+				"+",
+				"----",
+				"code",
+				"----",
+				"",
+				"末:: 一",
+				"",
+				"段落",
+			].join("\n"),
+		);
+		const list = collect(document.children, "descriptionList")[0];
+
+		expect(list?.kind).toBe("descriptionList");
+		if (list?.kind !== "descriptionList") return;
+		expect(list.items.map((item) => [item.terms[0]?.text, item.span])).toEqual([
+			["键", { startLine: 5, endLine: 7 }],
+			["术语", { startLine: 9, endLine: 11 }],
+			["后", { startLine: 13, endLine: 17 }],
+			["末", { startLine: 19, endLine: 19 }],
+		]);
+	});
+
+	it("hands out the anchors Asciidoctor converts in list items, a bibliography-like entry outside a bibliography list included", async () => {
+		// [bibliography] 写在引入它的文件里时，这个文件自己读到的是普通列表：官方转换时 [[[id]]] 是 [ 加锚点 id 加 ]。
+		const document = await read(
+			[
+				"== 参考资料",
+				"",
+				"* [[[upper-volume]]] 样本。",
+				"* 项 [[x1]] 与 anchor:x2[]",
+				". 有序 [[x3]]",
+				"",
+				"[bibliography]",
+				"* [[[bib1, 书一]]] 书 [[in1]]。",
+			].join("\n"),
+		);
+
+		expect(
+			document.anchorOccurrences.map((anchor) => [
+				anchor.raw,
+				anchor.ids,
+				anchor.syntax,
+			]),
+		).toEqual([
+			["[[upper-volume]]", ["upper-volume"], "double-bracket"],
+			["[[x1]]", ["x1"], "double-bracket"],
+			["anchor:x2[]", ["x2"], "macro"],
+			["[[x3]]", ["x3"], "double-bracket"],
+			["[[[bib1, 书一]]]", ["bib1"], "bibliography"],
+			["[[in1]]", ["in1"], "double-bracket"],
+		]);
+		expect(document.targets.map((target) => target.id)).toEqual([
+			"upper-volume",
+			"x1",
+			"x2",
+			"x3",
+			"bib1",
+			"in1",
+		]);
+	});
+
+	it("reads the xrefs in a verbatim block whose subs include macros", async () => {
+		const document = await read(
+			[
+				"= 书",
+				"",
+				"[subs=+macros]",
+				"----",
+				"xref:宏[]",
+				"----",
+				"",
+				"----",
+				"xref:不读[]",
+				"----",
+				"",
+				"[source,sh,subs=normal]",
+				"----",
+				"<<自然>>",
+				"----",
+				"",
+				"[subs=macros]",
+				"....",
+				"xref:字面[]",
+				"....",
+			].join("\n"),
+		);
+
+		expect(
+			document.xrefOccurrences.map((xref) => [
+				xref.raw,
+				xref.sourceSpan?.start.line,
+			]),
+		).toEqual([
+			["xref:宏[]", 5],
+			["<<自然>>", 14],
+			["xref:字面[]", 19],
+		]);
 	});
 });
 

@@ -346,16 +346,35 @@ function buildDescriptionListItem(
 	const description = item.description
 		? buildDescription(item.description, context)
 		: undefined;
-	const itemSpan = mergeNodeLineSpans([
+	const projected = mergeNodeLineSpans([
 		...terms.map((term) => term.source?.span),
 		description ? nodeTreeLineSpan(description) : undefined,
 	]);
+	const officialEnd =
+		context.literal && item.description
+			? lastReadLine(item.description)
+			: undefined;
+	const itemSpan =
+		projected && officialEnd !== undefined && officialEnd > projected.endLine
+			? { ...projected, endLine: officialEnd }
+			: projected;
 	return definedObject({
 		kind: "descriptionListItem",
 		terms,
 		...(description ? { description } : {}),
 		span: itemSpan,
 	}) as DescriptionListItemNode;
+}
+
+// literal mode：条目读进的最后一行取官方读进的范围（出处补丁的 sourceRange 与 textSourceRange），连同说明里挂上来、
+// 嵌在里面的块。无序、有序列表不投影成节点，不按投影出的子节点算，嵌在说明里的列表也算得到。
+function lastReadLine(block: AsciidoctorBlock): number | undefined {
+	const ends = [
+		block.sourceRange?.end?.line,
+		block.textSourceRange?.end?.line,
+		...childBlocksOf(block).map(lastReadLine),
+	].filter((line): line is number => line !== undefined);
+	return ends.length > 0 ? Math.max(...ends) : undefined;
 }
 
 function buildDescriptionTerm(

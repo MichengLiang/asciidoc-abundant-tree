@@ -35,20 +35,20 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 
 * 标题照写下的字：文档标题、节与 discrete 标题的 `title` 取官方的原始标题（不替换属性，末尾的锚点不算）。
 * 文档标题带 `line` 与 `metadata`：官方读文档头之前确认读掉的 metadata 行。
-* 节的 `ids` 是作者写下的全部 ID：标题上方的与标题末尾的 `[[id]]` 都在；官方生成的照旧标 `idOrigin`。
+* 节的 `ids` 只交 Asciidoctor 认下的、作者写下的 ID：官方的节 ID（metadata 里最后写下的那个），加上标题末尾的 `[[id]]`。官方读 metadata 时后写的 ID 盖掉先写的：上方两行 `[[a]]` 与 `[#c]`，只有 `c` 是，`a` 不是任何东西的 ID，网页上也没有它；同一行里简写的 `#id` 盖掉 `id=`。上方写了 `[#a]`、标题末尾又写 `[[b]]` 时两个都是：官方只在 metadata 里没有 ID 时把末尾的锚点摘下作节的 ID，有 ID 时它留在标题里成为行内锚点（`parser.js` `parseSectionTitle`）。官方生成的不交，照旧标 `idOrigin`。离散标题同一条规则。文档标题的 `ids` 照官方读文档头的规则：末尾的 `[[id]]` 官方总是摘下，metadata 里写了 ID 时文档的 ID 取后者，末尾那个就不是任何东西的 ID；没写时取末尾的（`parseDocumentHeader`）。
 * metadata 的 attrlist 除 `ids`、`roles`、`attributes` 外，另交 `style`（第一个位置属性按简写拆出的 style）与 `options`；值照写下的字，拆的时候不替换属性。
 * `include` 节点：`kind` 是 `include`，带行号（`line`）、指令原行（`raw`）、写下的目标（`target`）、方括号里的原文（`attrlist`）与它拆出的参数（`attributes`）、上方的 metadata（`metadata`，范围在 `span`）；listing、段落里的没有块，只在 `directives` 里。
 * `include` 的参数照官方拆：方括号里的原文交给官方的 `parseAttributes`，不开替换（与块的 attrlist 同一个做法，第 8 章「Metadata Attachment」）。位置属性以 `"1"`、`"2"` 为键，留空的位置属性是 `null`；命名属性照官方给的名字，`opts=`、`options=` 官方读成 `名字-option`（`opts=optional` 是 `optional-option`，官方的 include 处理也按这个名字查），照样交出。读者不必另写一份 attrlist 的拆法。
-* 离散标题节点：每个 `floating_title`（`[discrete]`、`[float]`）交一个 `discreteHeading` 节点，留在它所在的块序列里，与别的块一样，不成容器。字段是 `title`（官方的原始标题，末尾的锚点不算）、`line`（标题行）、`ids`（作者写下的：metadata 里的与标题末尾的 `[[id]]`；官方生成的不放）、`metadata`（与节相同）、`span` 与 `source`（从 metadata 到标题行）。没写 ID 的也交：读者要登记离散标题的标题原文。带 ID 的照旧另登记为目标。
+* 离散标题节点：每个 `floating_title`（`[discrete]`、`[float]`）交一个 `discreteHeading` 节点，留在它所在的块序列里，与别的块一样，不成容器。字段是 `title`（官方的原始标题，末尾的锚点不算）、`line`（标题行）、`ids`（同节的规则：官方认下的 metadata ID 加标题末尾的 `[[id]]`；官方生成的不放）、`metadata`（与节相同）、`span` 与 `source`（从 metadata 到标题行）。没写 ID 的也交：读者要登记离散标题的标题原文。带 ID 的照旧另登记为目标。
 * 文档上的 `directives`：每一条预处理指令的行号（`line`）、种类（`name`：`ifdef`、`ifndef`、`ifeval`、`endif`、`include`）与原文（`raw`），按行号排；`name` 为 `include` 的另带 `target` 与 `attributes`，与 `include` 节点相同。没有生效的 `:leveloffset:` 条目也在这里，`name` 是 `leveloffset`。
-* 描述列表留在节的子块里，不摘成 `descriptionMetadata`：“标题下第一个描述列表是字段”是读者的约定，由读者照它自己的规则读。条目的术语（原文与坐标）、说明的文字坐标与挂上来的块都在。
-* 交叉引用与锚点照第 8 章：扫描器给位置，官方确认，`raw` 与目标照写下的字。
+* 描述列表留在节的子块里，不摘成 `descriptionMetadata`：“标题下第一个描述列表是字段”是读者的约定，由读者照它自己的规则读。条目的术语（原文与坐标）、说明的文字坐标与挂上来的块都在。条目的 `span` 到官方为这个条目读进的最后一行：说明的文字（`textSourceRange`）与挂上来、嵌在里面的块（`sourceRange`），取其中最后的一行。无序、有序列表不投影成节点，嵌在说明里的列表（`键:: 第一行` 下面的 `* 甲`、`* 乙`）只能从条目的 `span` 看出来：读者从说明的第一个字切到 `span` 末行的行尾，就是这个条目写下的全部。
+* 交叉引用与锚点照第 7、8 章：扫描器给位置，官方确认，`raw` 与目标照写下的字。哪些文字收下它们，按官方节点实际的替换列表：listing、literal 块用 `subs` 打开了 macros 时，块里的 xref 也收（第 7 章「Inline 扫描边界」）。列表项里的锚点照官方转换时的认法：`[bibliography]` 写在引入这个文件的地方时，这个文件自己读到的是普通列表，`[[[id]]]` 官方转换成 `[` 加锚点 `id` 加 `]`，它是一个行内锚点（第 8 章「Anchor Occurrence」）。
 
 交出的字只取自三处：补丁记下的 metadata 原行、官方的原始标题、源文本里的一截。官方求过值的字段（转换过的标题、替换过的属性值、生成的 ID、`refid`）不当作写下的字交出。由此：
 
 * 官方层（`asciidoctor`）只留 `context` 与 `nodeName`：`reftext`、`resolvedId`、`href`、`refid`、`path`、`fragment` 都是求过值的字。
-* 节没有写下 ID 时 `ids` 为空，`idOrigin` 照旧标着 `asciidoctor-generated`；生成的 ID 由标题替换而来，不交出。目标目录只留 ID 是作者写下的那些（metadata 里的、标题末尾的、行内锚点的）：生成的与属性替换过的不留。`containingSectionId` 跟着节的 `ids` 走。
-* 节的 metadata 里写了 ID、标题末尾又写了 `[[b]]` 时，官方不把 `[[b]]` 摘下，它留在标题里成为行内锚点（`parser.js` `parseSectionTitle` 只在节没有 ID 时摘）。literal mode 的标题照样不算它，`b` 是节的 ID；它仍是一个行内锚点的出现处与目标，照官方的读法。
+* 节没有官方认下的写下的 ID 时 `ids` 为空，`idOrigin` 照旧标着 `asciidoctor-generated`；生成的 ID 由标题替换而来，不交出。目标目录只留 ID 是作者写下的那些（metadata 里的、标题末尾的、行内锚点的）：生成的与属性替换过的不留。`containingSectionId` 跟着节的 `ids` 走。
+* 节的 metadata 里写了 ID、标题末尾又写了 `[[b]]` 时，官方不把 `[[b]]` 摘下，它留在标题里成为行内锚点。literal mode 的标题照样不算它，`b` 列在节的 `ids` 里；它仍是一个行内锚点的出现处与目标，照官方的读法。
 * attrlist 里官方把 `opts=`、`options=` 读成 `名字-option`，那不是作者写下的名字：它们与 `%名字` 一起交在 `options`，不在 `attributes`。命名的 `id=`、`role=` 也进 `ids`、`roles`。
 * 文件里没有文档标题行时（标题来自 `doctitle` 属性或别处）不交 `title`。listing 的内容取源文本的内容行；块标题只取 metadata 里写下的 `.标题`；描述列表的术语与说明的 `text` 是源文本里那一截；表格不交 `rows`（单元格的文字经过替换）。
 * Asciidoctor 的日志进 `toolDiagnostics`，`code` 是 `asciidoctor.log`，`level` 按日志的级别，有行号时带 `source`。

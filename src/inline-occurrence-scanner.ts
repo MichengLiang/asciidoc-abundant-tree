@@ -40,12 +40,14 @@ import {
 } from "./source-lines";
 import type { XrefProbeRegion } from "./xref-recognition";
 
-// 锚点照 Asciidoctor 4.4.0 的 rx.js：ID 首字符是字母、_ 或 :（InlineAnchorScanRx）；[[ 前面是 [ 或 \ 时不是锚点，
-// 所以 [[[id]]] 不会读出 ID "[id"。参考文献锚点 [[[id]]] 只在 bibliography 样式的无序列表项开头成立
-// （InlineBiblioAnchorRx，parser.js 建列表项时登记），由 bibliographyAnchorPattern 认。
+// 锚点候选照 Asciidoctor 4.4.0 转换时用的 InlineAnchorRx（rx.js 490 行）：ID 首字符是字母、_ 或 :，[[ 前面的 \ 是转义。
+// 前面紧挨着 [ 的不排除：官方转换时 [[[id]]] 在 bibliography 以外读成 [ 加锚点 id 加 ]（convert_inline_anchor 收得到，
+// 网页上有这个锚点）；排除它的是编目用的 InlineAnchorScanRx，那份目录本来就不完整（09 号书第 8 章）。认不认由探测交给
+// 官方。参考文献锚点 [[[id]]] 只在 bibliography 样式的无序列表项开头成立（InlineBiblioAnchorRx，parser.js 建列表项时
+// 登记），由 bibliographyAnchorPattern 认，它里面的 [[id]] 不另作候选。
 const anchorId = String.raw`[\p{Alphabetic}_:][\p{Alphabetic}\p{N}\p{Pc}\-:.]*`;
 const anchorPattern = new RegExp(
-	String.raw`(?<![\\\[])\[\[(${anchorId})(?:, *(.+?))? ?\]\]` +
+	String.raw`(?<!\\)\[\[(${anchorId})(?:, *(.+?))? ?\]\]` +
 		String.raw`|(?<!\\)anchor:(${anchorId})\[(?:\]|(.*?[^\\])\])`,
 	"gu",
 );
@@ -407,14 +409,19 @@ function scanInlineRange(
 		if (owner) {
 			addXrefSegment(collected, owner, false, line);
 		}
-		if (bibliography) {
-			scanBibliographyAnchor(
-				collected.lineTable,
-				line,
-				collected.anchorOccurrences,
-			);
-		}
-		scanAnchorMatches(collected.lineTable, line, collected.anchorOccurrences);
+		const bibliographyEnd = bibliography
+			? scanBibliographyAnchor(
+					collected.lineTable,
+					line,
+					collected.anchorOccurrences,
+				)
+			: undefined;
+		scanAnchorMatches(
+			collected.lineTable,
+			line,
+			collected.anchorOccurrences,
+			bibliographyEnd ?? 0,
+		);
 		scanHeadingInlineMetadataMatches(
 			collected.lineTable,
 			line,
@@ -635,7 +642,8 @@ function collectUnscannableRanges(
 ): void {
 	const policy = officialBlockPolicy(surface.block);
 	const interval = intervalByBlock.get(surface.block);
-	if (policy === "skip" || policy === "diagnostic") {
+	// verbatim 块开了 macros 替换时自己扫（official-block-policy），外层不再扫它的行。
+	if (policy === "skip" || policy === "diagnostic" || isVerbatim(surface)) {
 		if (interval) {
 			ranges.push(interval.span);
 		}
@@ -644,6 +652,10 @@ function collectUnscannableRanges(
 	for (const child of surface.children) {
 		collectUnscannableRanges(child, intervalByBlock, ranges);
 	}
+}
+
+function isVerbatim(surface: OfficialBlockSurface): boolean {
+	return ["listing", "literal", "pass", "stem"].includes(surface.context ?? "");
 }
 
 function isLineInRanges(line: number, ranges: LineRange[]): boolean {
@@ -692,13 +704,15 @@ function scanHeadingInlineMetadataRange(
 	}
 }
 
+// from：这一行里从哪个下标起找；它前面是已经认作参考文献锚点的那一段。
 function scanAnchorMatches(
 	lineTable: LineTable,
 	line: SourceLine,
 	anchorOccurrences: AnchorOccurrenceNode[],
+	from = 0,
 ): void {
 	for (const match of line.text.matchAll(anchorPattern)) {
-		if (match.index === undefined) {
+		if (match.index === undefined || match.index < from) {
 			continue;
 		}
 		const doubleBracketId = match[1];
@@ -735,15 +749,16 @@ function scanAnchorMatches(
 	}
 }
 
+// 交回参考文献锚点在这一行里的结束下标；没有时交回 undefined。
 function scanBibliographyAnchor(
 	lineTable: LineTable,
 	line: SourceLine,
 	anchorOccurrences: AnchorOccurrenceNode[],
-): void {
+): number | undefined {
 	const match = bibliographyAnchorPattern.exec(line.text);
 	const [, marker, id, reftext] = match ?? [];
 	if (marker === undefined || id === undefined) {
-		return;
+		return undefined;
 	}
 	const raw = match?.[0].slice(marker.length) ?? "";
 	const sourceSpan = sourceSpanForRange(
@@ -764,6 +779,7 @@ function scanBibliographyAnchor(
 			source: { raw, line: line.number, sourceSpan },
 		}) as AnchorOccurrenceNode,
 	);
+	return match?.[0].length;
 }
 
 function isBibliographyList(surface: OfficialBlockSurface): boolean {
