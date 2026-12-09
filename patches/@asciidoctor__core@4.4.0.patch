@@ -15,7 +15,7 @@ index a9ec7776524186a460fd62d2ae64ea783e3ca27f..5798628d77ae521301c62ff501453338
        !this._text || this._text.length === 0 ? src : `${this._text}${LF}${src}`
    }
 diff --git a/src/parser.js b/src/parser.js
-index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b805f256e9 100644
+index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..c9c1f7eb4797a054feb88f2bd9a515429c790f3e 100644
 --- a/src/parser.js
 +++ b/src/parser.js
 @@ -17,7 +17,7 @@ import { Table } from './table.js'
@@ -23,7 +23,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
  import { AttributeList } from './attribute_list.js'
  import { AttributeEntry } from './attribute_entry.js'
 -import { Reader } from './reader.js'
-+import { Reader, lineOrigins } from './reader.js'
++import { Reader, lineOrigins, recordLiteralDirective } from './reader.js'
  import { Compliance } from './compliance.js'
  import { basename, intToRoman, romanToInt, toInt } from './helpers.js'
  import {
@@ -78,7 +78,23 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
        }
  
        if (!atx) document.setAttribute('compat-mode')
-@@ -453,7 +490,16 @@ export class Parser {
+@@ -232,7 +269,14 @@ export class Parser {
+ 
+       const modifiedAttrs = document._attributesModified
+       modifiedAttrs.delete('doctitle')
+-      await Parser.parseHeaderMetadata(reader, document, null)
++      // aat-literal：照字面读时，文档头里的 include 记下、拿走：留在行流里，紧跟标题的那一行会被读成作者行，
++      // 夹在属性条目之间的会让文档头提前结束。官方在这里把它换成被引入的行，文档头接着读。
++      if (document.options.literal) reader.enterLiteralHeader()
++      try {
++        await Parser.parseHeaderMetadata(reader, document, null)
++      } finally {
++        reader._literalHeader = false
++      }
+ 
+       if (modifiedAttrs.has('doctitle')) {
+         const val = docAttrs.doctitle
+@@ -453,7 +497,16 @@ export class Parser {
      } else {
        document = parent.document
        book = document.doctype === 'book'
@@ -95,7 +111,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
        const title = attributes.title
        attributes = title ? { title } : {}
        currentLevel = section.level
-@@ -642,7 +688,9 @@ export class Parser {
+@@ -642,7 +695,9 @@ export class Parser {
        }
      }
  
@@ -106,7 +122,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
    }
  
    /**
-@@ -676,6 +724,7 @@ export class Parser {
+@@ -676,6 +731,7 @@ export class Parser {
          )
        ) {
          await reader.readLine()
@@ -114,7 +130,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
          if ((await reader.skipBlankLines()) == null) return null
        }
      }
-@@ -687,6 +736,8 @@ export class Parser {
+@@ -687,6 +743,8 @@ export class Parser {
      reader.mark()
      const thisLine = await reader.readLine()
      if (thisLine === undefined) return null
@@ -123,7 +139,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
      const docAttrs = document.attributes
      let style = attributes[1] ?? null
      let block = null,
-@@ -996,6 +1047,8 @@ export class Parser {
+@@ -996,6 +1054,8 @@ export class Parser {
            } else if ('sectids' in docAttrs) {
              await block.precomputeTitle()
              block.id = Section.generateId(block.title, document)
@@ -132,7 +148,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
            }
            block.level = floatLevel
            break
-@@ -1109,6 +1162,9 @@ export class Parser {
+@@ -1109,6 +1169,9 @@ export class Parser {
                while (mapped.length > 0 && mapped[mapped.length - 1] === '')
                  mapped.pop()
              }
@@ -142,7 +158,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
              attributes.style = 'quote'
              const Rdr = Reader
              block = await Parser.buildBlock(
-@@ -1432,7 +1488,16 @@ export class Parser {
+@@ -1432,7 +1495,16 @@ export class Parser {
  
      if (!block) return null
  
@@ -160,7 +176,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
      if (attributes.title != null) {
        const blockTitle = attributes.title
        block.title = blockTitle
-@@ -2033,6 +2098,7 @@ export class Parser {
+@@ -2033,6 +2105,7 @@ export class Parser {
      hasText = true
    ) {
      const buffer = []
@@ -168,7 +184,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
      let continuation = 'inactive'
      let withinNestedList = false
      let detachedContinuation = null
-@@ -2253,6 +2319,7 @@ export class Parser {
+@@ -2253,6 +2326,7 @@ export class Parser {
        }
      }
  
@@ -176,7 +192,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
      return buffer
    }
  
-@@ -2342,6 +2409,8 @@ export class Parser {
+@@ -2342,6 +2416,8 @@ export class Parser {
        // footnotes, etc.).
        await section.precomputeTitle()
        section.id = id = Section.generateId(section.title, document)
@@ -185,7 +201,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
      }
  
      if (id && !document.register('refs', [id, section])) {
-@@ -2779,6 +2848,7 @@ export class Parser {
+@@ -2779,6 +2855,7 @@ export class Parser {
        await Parser.parseBlockMetadataLine(reader, document, attributes, options)
      ) {
        await reader.readLine()
@@ -193,21 +209,56 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..10662cd8adaedd11b01d1d232de5a9b8
        if ((await reader.skipBlankLines()) == null) break
      }
      return attributes
+@@ -2908,6 +2985,8 @@ export class Parser {
+       if (!m) return false
+       match = m
+     }
++    // aat-literal：属性条目还在栈顶，没有读掉；它的出处在续行推进读取器之前取。
++    const entryLine = reader._originStack?.at(-1)?.line ?? reader.lineno
+ 
+     let value = match[2] ?? ''
+     if (value === '' || value == null) {
+@@ -2929,6 +3008,16 @@ export class Parser {
+       }
+     }
+ 
++    // aat-literal：照字面读时 :leveloffset: 只记下、不生效：include 不展开，它不该改这个文件里的层级。
++    if (
++      document?.options?.literal &&
++      Parser.sanitizeAttributeName(match[1].replace(/^!|!$/g, '')) ===
++        'leveloffset'
++    ) {
++      recordLiteralDirective(document, entryLine, 'leveloffset', match[0])
++      return true
++    }
++
+     // Pre-process pass macros with full async subs (e.g. quotes) before storeAttribute.
+     // The sync _applyAttributeValueSubs inside setAttribute cannot handle async subs.
+     if (document && value !== '') {
 diff --git a/src/reader.js b/src/reader.js
-index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c6cd5264a 100644
+index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..ae4a4387db59db08bef48f8c90b3a1b69bd7942a 100644
 --- a/src/reader.js
 +++ b/src/reader.js
-@@ -58,6 +58,9 @@ import { resolveBrowserIncludePath } from './browser/reader.js'
+@@ -58,6 +58,18 @@ import { resolveBrowserIncludePath } from './browser/reader.js'
  import { fileExists, hasFs, requireFs } from './node_fs.js'
  
  // ── path helpers (no node:path dependency) ───────────────────────────────────
 +// aat-trace：一组行的出处 { file, line }[]，按数组身份带外存放，不给官方交出的数组添属性。
 +export const lineOrigins = new WeakMap()
 +
++// aat-literal：照字面读时记下的预处理指令与 :leveloffset: 条目 { line, kind, text }，挂在 document 上。同一行可能被
++// 读到两次（读取器的 save/restore），同一行同一种只记一次。
++export function recordLiteralDirective(document, line, kind, text) {
++  if (!document) return
++  const directives = (document.literalDirectives ??= [])
++  if (directives.some((entry) => entry.line === line && entry.kind === kind)) return
++  directives.push({ line, kind, text })
++}
++
  function fsdirname(p) {
    if (!p) return '.'
    const idx = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
-@@ -273,6 +276,17 @@ export class Reader {
+@@ -273,6 +285,17 @@ export class Reader {
      if (opts.document) this._document = opts.document
      this.sourceLines = this._prepareLines(data, opts)
      this._lines = this.sourceLines.slice().reverse()
@@ -225,7 +276,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
      this._lookAhead = 0
      this.processLines = true
      this._unescapeNextLine = false
-@@ -480,6 +494,8 @@ export class Reader {
+@@ -480,6 +503,8 @@ export class Reader {
     */
    async readLinesUntil(options = {}, filter = null) {
      const result = []
@@ -234,7 +285,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
      let restoreProcessLines = false
      if (
        this.processLines &&
-@@ -532,7 +548,10 @@ export class Reader {
+@@ -532,7 +557,10 @@ export class Reader {
        }
  
        if (shouldBreak) {
@@ -246,7 +297,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
          if (options.preserveLastLine || options.preserve_last_line) {
            this._unshift(line)
            lineRestored = true
-@@ -542,6 +561,7 @@ export class Reader {
+@@ -542,6 +570,7 @@ export class Reader {
  
        if (!(skipComments && line.startsWith('//') && !line.startsWith('///'))) {
          result.push(line)
@@ -254,7 +305,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
          lineRead = true
        }
      }
-@@ -590,6 +610,7 @@ export class Reader {
+@@ -590,6 +619,7 @@ export class Reader {
     * @returns {[string|null, string, string, number]} the mark (file, dir, path and line number).
     */
    mark() {
@@ -262,7 +313,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
      return (this.#mark = [this.file, this._dir, this.path, this.lineno])
    }
  
-@@ -687,7 +708,19 @@ export class Reader {
+@@ -687,7 +717,19 @@ export class Reader {
    _shift() {
      this.lineno++
      if (this._lookAhead > 0) this._lookAhead--
@@ -283,11 +334,20 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
    }
  
    /**
-@@ -699,6 +732,35 @@ export class Reader {
+@@ -699,6 +741,44 @@ export class Reader {
      this.lineno--
      this._lookAhead++
      this._lines.push(line)
 +    this._originStack.push(this.#takeShifted()?.origin ?? null)
++    this.#alignLiteralLineno()
++  }
++
++  // aat-literal：照字面读时条件指令行在往前看的途中被拿走，退回时按退回的行数倒扣行号会少扣这些行，游标就多出一行。
++  // 退回以后行号取栈顶那一行的出处。只在照字面读的读取器上做：开关关着时游标照官方。
++  #alignLiteralLineno() {
++    if (!this._literal) return
++    const top = this._originStack[this._originStack.length - 1]
++    if (top) this.lineno = top.line
 +  }
 +
 +  // aat-trace：退回的是最近交给解析器的那一行；其间被预处理读掉的指令行（peek 时展开的 include）不在退回之列。
@@ -319,25 +379,28 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
    }
  
    /**
-@@ -710,6 +772,8 @@ export class Reader {
+@@ -710,6 +790,9 @@ export class Reader {
      this.lineno -= linesToRestore.length
      this._lookAhead += linesToRestore.length
      this._lines.push(...linesToRestore.slice().reverse())
 +    const restored = linesToRestore.map(() => this.#takeShifted())
 +    for (const entry of restored) this._originStack.push(entry?.origin ?? null)
++    this.#alignLiteralLineno()
    }
  
    /**
-@@ -843,6 +907,8 @@ export class PreprocessorReader extends Reader {
+@@ -843,6 +926,10 @@ export class PreprocessorReader extends Reader {
      // Pass document in opts so that _prepareLines (called from super) can access it.
      if (!opts.document) opts = { ...opts, document }
      super(data, cursor, opts)
 +    // aat-trace：在交出第一行内容之前就会处理 include（入口第一行即是指令时），先置为“不在交行”。
 +    this._delivering = false
++    // aat-literal：照字面读（load 的 literal 选项）。条件指令记下、拿走、不求值，include 记下、原样留在行流。
++    this._literal = !!document.options?.literal
      this._document = document
      this.#sourcemap = document.sourcemap
      const defaultDepth = parseInt(
-@@ -959,12 +1025,18 @@ export class PreprocessorReader extends Reader {
+@@ -959,12 +1046,18 @@ export class PreprocessorReader extends Reader {
     * @returns {string|undefined}
     */
    _shift() {
@@ -361,7 +424,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
    }
  
    /**
-@@ -977,6 +1049,10 @@ export class PreprocessorReader extends Reader {
+@@ -977,6 +1070,10 @@ export class PreprocessorReader extends Reader {
     * @returns {this}
     */
    pushInclude(data, file = null, path = null, lineno = 1, attributes = {}) {
@@ -372,7 +435,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
      this.includeStack.push([
        this._lines,
        this.file,
-@@ -985,6 +1061,7 @@ export class PreprocessorReader extends Reader {
+@@ -985,6 +1082,7 @@ export class PreprocessorReader extends Reader {
        this.lineno,
        this.#maxdepth,
        this.processLines,
@@ -380,7 +443,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
      ])
  
      if ((this.file = file)) {
-@@ -1035,6 +1112,10 @@ export class PreprocessorReader extends Reader {
+@@ -1035,6 +1133,10 @@ export class PreprocessorReader extends Reader {
        indent: attributes.indent,
        skipFrontMatter: 'skip-front-matter-option' in attributes,
      })
@@ -391,7 +454,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
  
      if (this._lines.length === 0) {
        this.#popInclude()
-@@ -1052,8 +1133,10 @@ export class PreprocessorReader extends Reader {
+@@ -1052,8 +1154,10 @@ export class PreprocessorReader extends Reader {
          setLine,
        ]
        this.lineno -= 2
@@ -402,7 +465,68 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
      }
      this._lookAhead = 0
      return this
-@@ -1704,6 +1787,7 @@ export class PreprocessorReader extends Reader {
+@@ -1177,6 +1281,21 @@ export class PreprocessorReader extends Reader {
+             this._lookAhead++
+             return line.slice(1)
+           }
++          if (this._literal) {
++            recordLiteralDirective(this._document, this.#nextLineNumber(), name, line)
++            // 单行的条件指令照条件成立时的读法：这一行换成方括号里的文字（见 #preprocessConditionalDirective）。
++            // 就地替换，行号与出处不变。
++            if (text && name !== 'endif' && name !== 'ifeval' && target) {
++              const replaced = text.trimEnd()
++              this._lines[this._lines.length - 1] = replaced
++              if (replaced.startsWith('include::'))
++                return this.#processLineSync(replaced)
++              this._lookAhead++
++              return replaced
++            }
++            super._shift()
++            return undefined
++          }
+           if (
+             this.#preprocessConditionalDirective(
+               name,
+@@ -1205,6 +1324,15 @@ export class PreprocessorReader extends Reader {
+             this._lookAhead++
+             return line.slice(1)
+           }
++          if (this._literal) {
++            recordLiteralDirective(this._document, this.#nextLineNumber(), 'include', line)
++            if (this._literalHeader) {
++              super._shift()
++              return undefined
++            }
++            this._lookAhead++
++            return line
++          }
+           return PENDING
+         }
+       }
+@@ -1220,6 +1348,22 @@ export class PreprocessorReader extends Reader {
+     return line
+   }
+ 
++  // aat-literal：开始读文档头（标题之后的作者、修订与属性条目）。判断文档标题时官方往下多看了一行（peekLines(2)），
++  // 那一行若是 include，已经作为普通行留在行流里，这里补着拿走。
++  enterLiteralHeader() {
++    this._literalHeader = true
++    while (this._lookAhead > 0) {
++      const m = IncludeDirectiveRx.exec(this._lines[this._lines.length - 1] ?? '')
++      if (!m || m[1] === '\\') break
++      super._shift()
++    }
++  }
++
++  // aat-literal：下一行（栈顶）在源文里的行号。照字面读时 include 不展开，行都来自这一个文件。
++  #nextLineNumber() {
++    return this._originStack.at(-1)?.line ?? this.lineno
++  }
++
+   /**
+    * Evaluate preprocessor directives as lines are visited.
+    * @param {string} line
+@@ -1704,6 +1848,7 @@ export class PreprocessorReader extends Reader {
        this.lineno,
        this.#maxdepth,
        this.processLines,
@@ -410,7 +534,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
      ] = this.includeStack.pop()
      this._lookAhead = 0
    }
-@@ -1718,6 +1802,8 @@ export class PreprocessorReader extends Reader {
+@@ -1718,6 +1863,8 @@ export class PreprocessorReader extends Reader {
    #filterLinesByLinenos(fileLines, incLinenos) {
      const remaining = [...incLinenos]
      const incLines = []
@@ -419,7 +543,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
      let incOffset = null
      let selectRemaining = false
      for (let idx = 0; idx < fileLines.length; idx++) {
-@@ -1729,9 +1815,11 @@ export class PreprocessorReader extends Reader {
+@@ -1729,9 +1876,11 @@ export class PreprocessorReader extends Reader {
        ) {
          incOffset ??= incLineno
          incLines.push(l)
@@ -431,7 +555,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
          remaining.shift()
          if (remaining.length === 0) break
        }
-@@ -1780,6 +1868,8 @@ export class PreprocessorReader extends Reader {
+@@ -1780,6 +1929,8 @@ export class PreprocessorReader extends Reader {
      }
  
      const incLines = []
@@ -440,7 +564,7 @@ index 242a8ed31293aeb79d82564b5cfef95f60ae9a96..2943ee076ad400109173c7f23ae6ce5c
      let incOffset = null
      const tagStack = []
      const tagsSelected = new Set()
-@@ -1832,6 +1922,7 @@ export class PreprocessorReader extends Reader {
+@@ -1832,6 +1983,7 @@ export class PreprocessorReader extends Reader {
        if (select) {
          incOffset ??= incLineno
          incLines.push(l)
