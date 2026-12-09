@@ -101,7 +101,7 @@ book-entry 下，锚点与 xref 一样先去重、再回源：去重按逻辑文
 
 Target catalog 保存当前 source document 内可寻址 target。
 
-Target 来自 section、listing、table、inline anchor 或 block anchor。Target type 是解析器事实，不是下游资源类型。
+Target 来自 section、listing、table、inline anchor 或 block anchor；文档标题的 ID 也是一个 target，type 与节相同，是 `section`（第 5 章「Title」）。Target type 是解析器事实，不是下游资源类型。
 
 下游消费者把 target ID 解释为 label、link endpoint、lint 对象或其它投影事实。解析器不决定该投影。
 

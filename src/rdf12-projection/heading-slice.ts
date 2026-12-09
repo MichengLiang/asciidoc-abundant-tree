@@ -33,7 +33,12 @@ export function resolveDocumentTitleHeadingSlice(
 	document: AbundantDocument,
 ): HeadingSlice | undefined {
 	const source = document.title?.source;
-	return sliceFromSource(source, source?.line, undefined, undefined);
+	return sliceFromSource(
+		source,
+		source?.line,
+		document.title?.metadata,
+		undefined,
+	);
 }
 
 function sliceFromSource(

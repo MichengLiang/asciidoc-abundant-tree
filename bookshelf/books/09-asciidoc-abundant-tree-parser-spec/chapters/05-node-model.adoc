@@ -24,6 +24,8 @@ type NodeBase = {
 
 Title 保存标题文本和可恢复的 source location。标题行取官方读文档头时记下的位置（`getHeader().getSourceLocation()`），文档开头可以有注释与空行，标题不一定在第一行；标题文本取官方留下的未经替换的标题文字，再展开属性引用。Title 的 source 是文档标题的标题切片（06 号书第 3 章）：从标题行起，到第一个节的标题切片起点之前，raw、span 与 sourceSpan 描述同一段。没有源标题行时（标题来自 `doctitle` 属性等），解析器保留 official title text，不给 source location，且不得伪造 raw source。
 
+有标题行时，Title 另带 `metadata` 与 `ids`，与节同形。`metadata` 是官方读文档头之前确认读掉的 metadata 行（出处补丁的 `getHeader().sourceRange.metadata`，第 7 章）；`ids` 照官方读文档头的规则：标题末尾的 `\[[id]]` 官方总是摘下，metadata 里写了 ID 时文档的 ID 取后者（最后写下的那个，第 8 章），末尾那个就不是任何东西的 ID，没写时取末尾的（`parser.js` `parseDocumentHeader`）。官方不为文档生成 ID，有就是作者写下的，所以 Title 没有 `idOrigin`。文档的 ID 与节的一样进 target catalog（第 8 章），投影时是文档标题节点的 `aat:addressLabel`，metadata 给出标题的 `aat:metadataStartLine` 与 `aat:metadataEndLine`（06 号书第 2、3 章）。single-file、book-entry 与 literal 三种模式相同。
+
 === Section
 
 `SectionNode` 表示等号标题创建的标题作用域容器。

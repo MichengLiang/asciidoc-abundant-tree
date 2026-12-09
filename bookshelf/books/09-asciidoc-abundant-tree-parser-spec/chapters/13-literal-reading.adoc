@@ -36,8 +36,8 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 `parseAbundantTree({ sourcePath, sourceText, mode: "literal" })` 交出 `AbundantDocument`，模型与 single-file 相同；`sourceText` 给出时不读文件系统，`sourcePath` 只作文档名，原样记在交出的 `sourcePath` 里：`include` 不展开，相对路径也就不解析。与 single-file 不同的几处：
 
 * 标题照写下的字：文档标题、节与 discrete 标题的 `title` 取官方的原始标题（不替换属性，末尾的锚点不算）。
-* 文档标题带 `line` 与 `metadata`：官方读文档头之前确认读掉的 metadata 行。
-* 节的 `ids` 只交 Asciidoctor 认下的、作者写下的 ID：官方的节 ID（metadata 里最后写下的那个，第 8 章「Metadata Attachment」），加上标题末尾的 `[[id]]`。上方写了 `[#a]`、标题末尾又写 `[[b]]` 时两个都是：官方只在 metadata 里没有 ID 时把末尾的锚点摘下作节的 ID，有 ID 时它留在标题里成为行内锚点（`parser.js` `parseSectionTitle`）。末尾的锚点在标题组上认，不在整行上认：对称写法 `== 甲 [[b]] ==` 去掉末尾的等号以后，`[[b]]` 就在末尾。官方生成的不交，照旧标 `idOrigin`。离散标题同一条规则。文档标题的 `ids` 照官方读文档头的规则：末尾的 `[[id]]` 官方总是摘下，metadata 里写了 ID 时文档的 ID 取后者，末尾那个就不是任何东西的 ID；没写时取末尾的（`parseDocumentHeader`）。
+* 文档标题另带 `line`：标题所在的源行。它的 `metadata` 与 `ids` 三种模式都有，规则见第 5 章「Title」。
+* 节的 `ids` 只交 Asciidoctor 认下的、作者写下的 ID：官方的节 ID（metadata 里最后写下的那个，第 8 章「Metadata Attachment」），加上标题末尾的 `[[id]]`。上方写了 `[#a]`、标题末尾又写 `[[b]]` 时两个都是：官方只在 metadata 里没有 ID 时把末尾的锚点摘下作节的 ID，有 ID 时它留在标题里成为行内锚点（`parser.js` `parseSectionTitle`）。末尾的锚点在标题组上认，不在整行上认：对称写法 `== 甲 [[b]] ==` 去掉末尾的等号以后，`[[b]]` 就在末尾。官方生成的不交，照旧标 `idOrigin`。离散标题同一条规则。
 * metadata 的 attrlist 除 `ids`、`roles`、`attributes` 外，另交 `style`（第一个位置属性按简写拆出的 style）与 `options`；值照写下的字，拆的时候不替换属性。先后照官方（`parseStyleAttribute`）：官方的 role 是 `role=` 的值接上简写的值，所以 `[.a, role=b]` 的 `roles` 是 `b`、`a`；option 是官方另设的 `名字-option` 键，`opts=` 的在前，简写的接在后面，已有的不挪位置。
 * `include` 节点：`kind` 是 `include`，带行号（`line`）、指令原文（`raw`：补丁记下的那一截，单行的条件指令里是方括号里的 `include`）、写下的目标（`target`）、方括号里的原文（`attrlist`）与它拆出的参数（`attributes`）、上方的 metadata（`metadata`，范围在 `span`）；listing、段落里的没有块，只在 `directives` 里。
 * `include` 的参数照官方拆：方括号里的原文交给官方的 `parseAttributes`，不开替换（与块的 attrlist 同一个做法，第 8 章「Metadata Attachment」）。位置属性以 `"1"`、`"2"` 为键，留空的位置属性是 `null`；命名属性照官方给的名字，`opts=`、`options=` 官方读成 `名字-option`（`opts=optional` 是 `optional-option`，官方的 include 处理也按这个名字查），照样交出。读者不必另写一份 attrlist 的拆法。

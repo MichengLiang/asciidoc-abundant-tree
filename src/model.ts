@@ -72,10 +72,11 @@ export type NodeBase = {
 export type TitleNode = NodeBase & {
 	kind: "title";
 	text: string;
-	// literal mode：标题所在的行，与官方读文档头之前确认读掉的 metadata 行。
+	// literal mode：标题所在的源行（其余模式看 source.line）。
 	line?: number;
-	// literal mode：Asciidoctor 认下的、作者写下的文档 ID（metadata 里最后写下的，没有时取标题末尾的 [[id]]）。
+	// Asciidoctor 认下的文档 ID（metadata 里最后写下的，没有时取标题末尾的 [[id]]）；官方不为文档生成 ID，有就是作者写下的。
 	ids?: string[];
+	// 官方读文档头之前确认读掉的 metadata 行。
 	metadata?: MetadataNode[];
 };
 

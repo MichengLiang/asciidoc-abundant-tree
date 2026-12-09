@@ -4,21 +4,35 @@ import type {
 	AsciidoctorBlock,
 	LiteralLoad,
 } from "./asciidoctor-adapter";
-import { addAnchorTargets, completeXrefTargetTypes } from "./binding-merge";
+import {
+	addAnchorTargets,
+	addTarget,
+	completeXrefTargetTypes,
+} from "./binding-merge";
 import { attachHeadingDescriptionMetadata } from "./heading-description-metadata";
+import { documentTitleIds } from "./heading-ids";
 import {
 	alignLiteralSourceLocations,
 	finishLiteralReading,
 	readLiteralDirectives,
 } from "./literal-reading";
-import { readAttributeLists } from "./metadata-parser";
-import type { AbundantDocument, AsciidoctorLayer, ParserInfo } from "./model";
+import {
+	type AttributeListReadings,
+	officialMetadata,
+	readAttributeLists,
+} from "./metadata-parser";
+import type {
+	AbundantDocument,
+	AsciidoctorLayer,
+	ParserInfo,
+	TitleNode,
+} from "./model";
 import { definedObject } from "./object-utils";
 import { documentTitleLine } from "./official-block-utils";
 import { projectOfficialDocument } from "./official-projector";
 import { completeOfficialSourceLocations } from "./official-source-location";
 import type { SourceIdentityApi } from "./source-identity";
-import type { LineTable } from "./source-lines";
+import { type LineTable, lineText } from "./source-lines";
 import {
 	type HeadlineExpansion,
 	projectSourceSurfaces,
@@ -85,6 +99,7 @@ export async function parseAsciidoctorDocument(
 	}
 	const titleSource = sourceSurfaces.titleSource;
 	const titleText = input.literal ? "" : await documentTitleText(input);
+	const titleIdentity = documentTitleIdentity(input, attributeLists);
 	const officialProjection = projectOfficialDocument({
 		officialDocument: input.officialDocument,
 		lineTable: input.lineTable,
@@ -104,6 +119,20 @@ export async function parseAsciidoctorDocument(
 
 	addAnchorTargets(officialProjection.targets, anchorOccurrences);
 	completeXrefTargetTypes(xrefOccurrences, officialProjection.targets);
+	// 文档的 ID 与节的一样进 target 目录（09 号书第 8 章），以标题为目标；文档的 ID 官方不生成，有就是作者写下的。
+	for (const id of titleIdentity.ids ?? []) {
+		addTarget(officialProjection.targets, {
+			kind: "target",
+			id,
+			targetType: "section",
+			title: titleText,
+			idOrigin: "source",
+			...(titleSource?.sourceSpan
+				? { sourceSpan: titleSource.sourceSpan }
+				: {}),
+			...(titleSource ? { source: titleSource } : {}),
+		});
+	}
 
 	const document: AbundantDocument = {
 		kind: "document",
@@ -117,6 +146,7 @@ export async function parseAsciidoctorDocument(
 		title: {
 			kind: "title",
 			text: titleText,
+			...titleIdentity,
 			...(titleSource ? { source: titleSource } : {}),
 			asciidoctor: definedObject({
 				context: input.officialDocument.getContext?.(),
@@ -180,6 +210,28 @@ async function documentTitleText(input: ParserCoreInput): Promise<string> {
 		[{ owner: input.officialDocument, text: written }],
 	);
 	return expanded ?? written;
+}
+
+// 文档标题的 metadata 与 ID（09 号书第 5 章）：metadata 是官方读文档头之前确认读掉的那些行（出处补丁挂在
+// header.sourceRange.metadata 上，与节同一个读法），ID 照官方读文档头的规则。没有标题行时两样都没有。
+function documentTitleIdentity(
+	input: ParserCoreInput,
+	attributeLists: AttributeListReadings,
+): Pick<TitleNode, "ids" | "metadata"> {
+	const line = documentTitleLine(input.officialDocument);
+	const header = input.officialDocument.getHeader?.();
+	if (line === undefined || !header) {
+		return {};
+	}
+	const metadata = officialMetadata(
+		input.lineTable,
+		header,
+		attributeLists,
+	).map((surface) => surface.node);
+	return {
+		ids: documentTitleIds(metadata, lineText(input.lineTable, line)),
+		...(metadata.length > 0 ? { metadata } : {}),
+	};
 }
 
 function parserInfo(adapter: AsciidoctorAdapter): ParserInfo {

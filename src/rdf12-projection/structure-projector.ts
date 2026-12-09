@@ -84,7 +84,10 @@ export function projectStructureResources(
 				? { parent: heading.entry.parent.node }
 				: {}),
 			headline: headlineOf(heading),
-			ids: heading.kind === "section" ? heading.node.ids : [],
+			ids:
+				heading.kind === "section"
+					? heading.node.ids
+					: (heading.node.ids ?? []),
 			idKind:
 				heading.kind === "section" &&
 				heading.node.idOrigin === "asciidoctor-generated"
@@ -234,9 +237,7 @@ function projectHeading(
 	if (slice.raw !== undefined) {
 		addStringTriple(graph, iri, "raw", slice.raw);
 	}
-	if (heading.kind === "section") {
-		addOptionalLineSpan(graph, iri, "metadata", slice.metadataSpan);
-	}
+	addOptionalLineSpan(graph, iri, "metadata", slice.metadataSpan);
 	addOptionalLineSpan(graph, iri, "content", slice.contentSpan);
 
 	const { entry: _entry, slice: _slice, ...indexed } = heading;

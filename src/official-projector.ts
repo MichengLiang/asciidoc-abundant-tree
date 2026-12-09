@@ -11,7 +11,8 @@ import {
 	recoverSourceAwareSourceLayer,
 	sourceAwareDocumentForLineTable,
 } from "./book-entry/source-aware-coordinate";
-import { type LiteralDirectives, stripSectionAnchor } from "./literal-reading";
+import { stripSectionAnchor } from "./heading-ids";
+import type { LiteralDirectives } from "./literal-reading";
 import { type MetadataSurface, writtenId } from "./metadata-parser";
 import type {
 	AbundantNode,

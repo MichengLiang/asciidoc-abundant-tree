@@ -1,8 +1,13 @@
 import { type AbstractBlock, Cursor } from "@asciidoctor/core";
 import type { AsciidoctorBlock, LiteralLoad } from "./asciidoctor-adapter";
 import { includeDirectivePattern } from "./book-entry/reader-directive-patterns";
+import {
+	documentTitleIds,
+	headingIds,
+	stripSectionAnchor,
+} from "./heading-ids";
 import type { AttributeListReadings } from "./metadata-parser";
-import { officialMetadata, writtenId } from "./metadata-parser";
+import { officialMetadata } from "./metadata-parser";
 import {
 	type AbundantDocument,
 	type AbundantNode,
@@ -203,12 +208,7 @@ function literalTitle(
 		input.attributeLists,
 	).map((surface) => surface.node);
 	metadata.forEach(readMetadata);
-	// 文档标题末尾的 [[id]] 官方总是摘下；metadata 里写了 ID 时文档的 ID 取后者，末尾的那个就不是任何东西的 ID
-	// （parser.js parseDocumentHeader）。
-	const written = metadataId(metadata);
-	const anchor = sectionAnchorId(lineText(input.lineTable, line));
-	const ids =
-		written !== undefined ? [written] : anchor !== undefined ? [anchor] : [];
+	const ids = documentTitleIds(metadata, lineText(input.lineTable, line));
 	return definedObject({
 		kind: "title",
 		text: stripSectionAnchor(raw),
@@ -221,52 +221,6 @@ function literalTitle(
 			nodeName: input.officialDocument.getNodeName?.(),
 		}) as AsciidoctorLayer,
 	}) as TitleNode;
-}
-
-// 节标题末尾、前面隔着空格的 [[id]]，照 Asciidoctor.js 4.4.0 的 InlineSectionAnchorRx（rx.js 283 行）。官方只在节的
-// metadata 里没有 ID 时把它从标题摘下当作节的 ID（parser.js parseSectionTitle）；作者两样都写时，它留在标题里。
-const sectionAnchorPattern =
-	/ (\\)?\[\[([\p{Alphabetic}_:][\p{Alphabetic}\p{N}\p{Pc}\-:.]*)(?:, *(.+?))?\]\]$/u;
-
-// 官方在标题组上认末尾的锚点，不在整行上认：对称写法 `== 甲 [[b]] ==` 的标题组是 `甲 [[b]]`（ExtAtxSectionTitleRx，
-// rx.js 268 行；markdown 的 `#` 写法默认开着）。两行式标题的第一行就是标题组。
-const atxTitlePattern = /^(=={0,5}|##{0,5})[ \t]+(.+?)(?:[ \t]+\1)?$/u;
-
-export function stripSectionAnchor(title: string): string {
-	const match = sectionAnchorPattern.exec(title);
-	return match && !match[1] ? title.slice(0, match.index) : title;
-}
-
-function sectionAnchorId(line: string): string | undefined {
-	const trimmed = line.trimEnd();
-	const title = atxTitlePattern.exec(trimmed)?.[2] ?? trimmed;
-	const match = sectionAnchorPattern.exec(title);
-	return match && !match[1] ? match[2] : undefined;
-}
-
-// 节的 ID 是 Asciidoctor 认下的、作者写下的 ID（09 号书第 13 章）：metadata 里最后写下的那个 ID（官方读 metadata 时
-// 后写的 id 盖掉先写的，[[a]] 再 [#c] 只有 c 是），加上标题末尾的 [[id]]（metadata 里没有 ID 时官方把它摘下作节的 ID，
-// 有 ID 时它留在标题里成为行内锚点，两样都是）。官方生成的 ID 不是写下的字，不交出，idOrigin 照旧标着。
-export function headingIds(
-	metadata: readonly MetadataNode[] | undefined,
-	titleLine: string | undefined,
-): string[] {
-	const written = metadataId(metadata);
-	const anchor =
-		titleLine === undefined ? undefined : sectionAnchorId(titleLine);
-	return [
-		...new Set([
-			...(written === undefined ? [] : [written]),
-			...(anchor === undefined ? [] : [anchor]),
-		]),
-	];
-}
-
-// 官方认下的 metadata ID：按行读，后写的盖掉先写的。
-function metadataId(
-	metadata: readonly MetadataNode[] | undefined,
-): string | undefined {
-	return writtenId((metadata ?? []).map((node) => node.ids));
 }
 
 function literalSection(
@@ -393,6 +347,7 @@ function writtenIds(
 			for (const id of node.ids) ids.add(id);
 		}
 	});
+	for (const id of document.title?.ids ?? []) ids.add(id);
 	for (const anchor of document.anchorOccurrences) {
 		for (const id of anchor.ids) ids.add(id);
 	}
