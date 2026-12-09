@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
-## Unreleased
+## 0.9.2 - 2026-12-10
 
 ### Fixed
 
@@ -20,6 +20,8 @@ This project uses semantic versioning after `0.1.0`.
 
 - A literal-mode document is not projected to RDF 1.2: `rdf12()` throws for it and `--mode literal` rejects `--format rdf12` and `rdf12-json-ld`. The projection rules of book 06 work on the evaluated document; written attribute references and missing generated IDs give meaningless labels.
 - In literal mode a directive's `sourceSpan` covers only its recorded text (a one-line conditional records the include inside it with its own columns), and an `include` node's `raw` is that recorded text instead of the whole source line.
+
+Projections of aat's own seven books (06–12) in book-entry mode are identical to 0.9.1, triple for triple and in the object model: none of them has a block with two IDs written.
 
 ### Note on 0.9.1
 
