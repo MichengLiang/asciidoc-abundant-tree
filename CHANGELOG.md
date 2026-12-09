@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
+## 0.9.3 - 2026-12-10
+
+### Fixed
+
+- A custom ID written for the document title (`[#quick-ref]` above `= Title`, or `= Title [[quick-ref]]`) is now in the model and the graph: the title has `ids` and `metadata` like a section, the ID is a `section` target in the catalog, and the RDF projection gives the document title node `aat:addressLabel` and `aat:metadataStartLine`/`aat:metadataEndLine`, so `xref:quick-ref[]` binds to it. The ID follows Asciidoctor's header rule: the last ID written above wins over a trailing anchor. Same in every mode (book 09, chapters 5 and 8).
+
+Every document with a title now carries `title.ids` (often empty) in JSON. Projections of aat's own books 06–12 are identical to 0.9.2 triple for triple: none of their titles has an ID.
+
 ## 0.9.2 - 2026-12-10
 
 ### Fixed
