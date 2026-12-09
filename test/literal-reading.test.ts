@@ -74,6 +74,10 @@ describe("literal mode: include", () => {
 				{ startLine: 12, endLine: 13 },
 			],
 		]);
+		expect(includes.map((node) => node.attributes)).toEqual([
+			{},
+			{ leveloffset: "+1", lines: "1..5" },
+		]);
 		expect(includes[0]?.metadata?.[0]?.style).toBe("preface");
 		expect(includes[1]?.metadata?.[0]).toMatchObject({
 			ids: ["part-one"],
@@ -134,6 +138,112 @@ describe("literal mode: include", () => {
 			kind: "paragraph",
 			text: "\\include::esc.adoc[]",
 		});
+	});
+});
+
+describe("literal mode: include parameters", () => {
+	it("splits the bracket text the way Asciidoctor does, without substituting attributes", async () => {
+		const document = await read(
+			[
+				"= 书",
+				":x: 甲",
+				"",
+				"----",
+				"include::{x}/a.adoc[lines=1;3, opts=optional]",
+				"----",
+				"",
+				'include::b.adoc[一,,"三, 四",tag={x}]',
+			].join("\n"),
+		);
+
+		expect(
+			document.directives?.map((directive) => [
+				directive.line,
+				directive.target,
+				directive.attributes,
+			]),
+		).toEqual([
+			// 官方把 opts= 读成 名字-option（include 处理器也按这个名字查）。
+			[5, "{x}/a.adoc", { lines: "1;3", "optional-option": "" }],
+			[8, "b.adoc", { "1": "一", "2": null, "3": "三, 四", tag: "{x}" }],
+		]);
+		const include = collect(document.children, "include")[0] as IncludeNode;
+		expect(include.attributes).toEqual(document.directives?.[1]?.attributes);
+	});
+});
+
+describe("literal mode: discrete headings", () => {
+	it("hands out every discrete heading in its block sequence, with the written title and ids", async () => {
+		const document = await read(
+			[
+				"= 书",
+				":x: 甲",
+				"",
+				"== 节",
+				"",
+				"[discrete]",
+				"=== 独立 {x}",
+				"",
+				"[discrete#d1.r]",
+				"=== 有 ID [[d2]]",
+				"",
+				"[float]",
+				"=== 尾 [[d3]]",
+				"",
+				"段落",
+			].join("\n"),
+		);
+		const section = sections(document)[0];
+
+		expect(
+			section?.children?.map((node) =>
+				node.kind === "discreteHeading"
+					? [
+							node.kind,
+							node.title,
+							node.line,
+							node.ids,
+							node.metadata?.map((item) => [item.raw, item.style]),
+							node.span,
+						]
+					: [node.kind],
+			),
+		).toEqual([
+			[
+				"discreteHeading",
+				"独立 {x}",
+				7,
+				[],
+				[["[discrete]", "discrete"]],
+				{ startLine: 6, endLine: 7 },
+			],
+			[
+				"discreteHeading",
+				"有 ID",
+				10,
+				["d1", "d2"],
+				[["[discrete#d1.r]", "discrete"]],
+				{ startLine: 9, endLine: 10 },
+			],
+			[
+				"discreteHeading",
+				"尾",
+				13,
+				["d3"],
+				[["[float]", "float"]],
+				{ startLine: 12, endLine: 13 },
+			],
+			["paragraph"],
+		]);
+		// 目标照旧：生成的 ID 不留。
+		expect(
+			document.targets
+				.filter((target) => target.targetType === "block")
+				.map((target) => [target.id, target.title]),
+		).toEqual([
+			["d1", "有 ID"],
+			["d3", "尾"],
+		]);
 	});
 });
 

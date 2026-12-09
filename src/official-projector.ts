@@ -19,6 +19,7 @@ import type {
 	DescriptionListNode,
 	DescriptionNode,
 	DescriptionTermNode,
+	DiscreteHeadingNode,
 	HeadingInlineMetadataOccurrenceNode,
 	IncludeNode,
 	ListingNode,
@@ -200,11 +201,42 @@ function buildNode(
 					endLine: officialLine,
 				}),
 		});
+		if (context.literal && blockContext === "floating_title") {
+			return buildDiscreteHeading(block, officialLine, context, interval);
+		}
 		return childBlocksOf(block).flatMap((child) =>
 			toNodes(buildNode(child, context)),
 		);
 	}
 	return undefined;
+}
+
+// literal mode：离散标题不成容器，但它的标题原文要交出，没写 ID 的也交（09 号书第 13 章）。ID 由收尾按 metadata 与
+// 标题末尾的 [[id]] 填上。
+function buildDiscreteHeading(
+	block: AsciidoctorBlock,
+	line: number,
+	context: ProjectContext,
+	interval: SourceInterval | undefined,
+): DiscreteHeadingNode {
+	const span = interval?.span ?? { startLine: line, endLine: line };
+	const source = blockSourceLayer(context, interval, span, "discrete heading");
+	return definedObject({
+		kind: "discreteHeading",
+		title:
+			block.rawTitle === undefined || block.rawTitle === null
+				? ""
+				: stripSectionAnchor(block.rawTitle),
+		line,
+		ids: [],
+		metadata: (interval?.metadata ?? []).map((surface) => surface.node),
+		span: source?.span ?? span,
+		source,
+		asciidoctor: definedObject({
+			context: block.getContext?.(),
+			nodeName: block.getNodeName?.(),
+		}) as AsciidoctorLayer,
+	}) as DiscreteHeadingNode;
 }
 
 function canProjectBlock(
@@ -505,6 +537,7 @@ function buildInclude(
 		raw,
 		target: match.groups.target ?? "",
 		attrlist: match.groups.attrlist ?? "",
+		attributes: {},
 		metadata: metadata.map((surface) => surface.node),
 		span: source?.span,
 		source,

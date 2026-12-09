@@ -37,8 +37,10 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 * 文档标题带 `line` 与 `metadata`：官方读文档头之前确认读掉的 metadata 行。
 * 节的 `ids` 是作者写下的全部 ID：标题上方的与标题末尾的 `[[id]]` 都在；官方生成的照旧标 `idOrigin`。
 * metadata 的 attrlist 除 `ids`、`roles`、`attributes` 外，另交 `style`（第一个位置属性按简写拆出的 style）与 `options`；值照写下的字，拆的时候不替换属性。
-* `include` 节点：`kind` 是 `include`，带行号（`line`）、指令原行（`raw`）、写下的目标（`target`）、方括号里的原文（`attrlist`）与上方的 metadata（`metadata`，范围在 `span`）；listing 里的没有块，只在 `directives` 里。
-* 文档上的 `directives`：每一条预处理指令的行号（`line`）、种类（`name`：`ifdef`、`ifndef`、`ifeval`、`endif`、`include`）与原文（`raw`），按行号排；没有生效的 `:leveloffset:` 条目也在这里，`name` 是 `leveloffset`。
+* `include` 节点：`kind` 是 `include`，带行号（`line`）、指令原行（`raw`）、写下的目标（`target`）、方括号里的原文（`attrlist`）与它拆出的参数（`attributes`）、上方的 metadata（`metadata`，范围在 `span`）；listing、段落里的没有块，只在 `directives` 里。
+* `include` 的参数照官方拆：方括号里的原文交给官方的 `parseAttributes`，不开替换（与块的 attrlist 同一个做法，第 8 章「Metadata Attachment」）。位置属性以 `"1"`、`"2"` 为键，留空的位置属性是 `null`；命名属性照官方给的名字，`opts=`、`options=` 官方读成 `名字-option`（`opts=optional` 是 `optional-option`，官方的 include 处理也按这个名字查），照样交出。读者不必另写一份 attrlist 的拆法。
+* 离散标题节点：每个 `floating_title`（`[discrete]`、`[float]`）交一个 `discreteHeading` 节点，留在它所在的块序列里，与别的块一样，不成容器。字段是 `title`（官方的原始标题，末尾的锚点不算）、`line`（标题行）、`ids`（作者写下的：metadata 里的与标题末尾的 `[[id]]`；官方生成的不放）、`metadata`（与节相同）、`span` 与 `source`（从 metadata 到标题行）。没写 ID 的也交：读者要登记离散标题的标题原文。带 ID 的照旧另登记为目标。
+* 文档上的 `directives`：每一条预处理指令的行号（`line`）、种类（`name`：`ifdef`、`ifndef`、`ifeval`、`endif`、`include`）与原文（`raw`），按行号排；`name` 为 `include` 的另带 `target` 与 `attributes`，与 `include` 节点相同。没有生效的 `:leveloffset:` 条目也在这里，`name` 是 `leveloffset`。
 * 描述列表留在节的子块里，不摘成 `descriptionMetadata`：“标题下第一个描述列表是字段”是读者的约定，由读者照它自己的规则读。条目的术语（原文与坐标）、说明的文字坐标与挂上来的块都在。
 * 交叉引用与锚点照第 8 章：扫描器给位置，官方确认，`raw` 与目标照写下的字。
 

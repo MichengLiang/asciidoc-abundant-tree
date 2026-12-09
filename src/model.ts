@@ -233,6 +233,22 @@ export type TargetNode = NodeBase & {
 	containingSectionId?: string;
 };
 
+// literal mode：一个离散标题（[discrete]、[float]）。它不成容器，留在所在的块序列里（09 号书第 13 章）。
+export type DiscreteHeadingNode = NodeBase & {
+	kind: "discreteHeading";
+	// 官方的原始标题，去掉末尾的锚点。
+	title: string;
+	line: number;
+	// 作者写下的 ID：metadata 里的与标题末尾的 [[id]]；官方生成的不放。
+	ids: string[];
+	metadata?: MetadataNode[];
+	span?: LineSpan;
+};
+
+// include 方括号里的原文经官方 parseAttributes（不替换属性）拆出的结果：位置属性以 "1"、"2" 为键，命名属性照官方的
+// 名字（opts=、options= 官方读成 `名字-option`），留空的位置属性是 null。
+export type IncludeAttributes = Record<string, string | null>;
+
 // literal mode：留在行流里、由名为 include 的块宏读成块的 include 指令行（09 号书第 13 章）。
 export type IncludeNode = NodeBase & {
 	kind: "include";
@@ -242,6 +258,7 @@ export type IncludeNode = NodeBase & {
 	// 写下的目标与方括号里的原文，不替换属性。
 	target: string;
 	attrlist: string;
+	attributes: IncludeAttributes;
 	metadata?: MetadataNode[];
 	span?: LineSpan;
 };
@@ -253,6 +270,9 @@ export type DirectiveNode = {
 	line: number;
 	raw: string;
 	sourceSpan?: SourceSpan;
+	// name 为 include 时：写下的目标与方括号里的参数（同 IncludeNode）。listing、段落里的 include 没有节点，只有这一条。
+	target?: string;
+	attributes?: IncludeAttributes;
 };
 
 export type TextNode = NodeBase & {
@@ -271,6 +291,7 @@ export type AbundantNode =
 	| ListingNode
 	| TableNode
 	| IncludeNode
+	| DiscreteHeadingNode
 	| DescriptionListNode
 	| DescriptionListItemNode
 	| DescriptionTermNode

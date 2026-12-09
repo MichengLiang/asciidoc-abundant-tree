@@ -9,6 +9,7 @@ import { attachHeadingDescriptionMetadata } from "./heading-description-metadata
 import {
 	alignLiteralSourceLocations,
 	finishLiteralReading,
+	readIncludeAttributes,
 } from "./literal-reading";
 import { readAttributeLists } from "./metadata-parser";
 import type { AbundantDocument, AsciidoctorLayer, ParserInfo } from "./model";
@@ -141,6 +142,9 @@ export async function parseAsciidoctorDocument(
 			attributeLists,
 			literal: input.literal,
 			titleSource,
+			includeAttributes: await readIncludeAttributes(input.literal, (text) =>
+				input.adapter.readAttributeList(input.officialDocument, text),
+			),
 		});
 	}
 	return attachHeadingDescriptionMetadata(document);

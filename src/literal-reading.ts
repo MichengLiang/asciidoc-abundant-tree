@@ -1,5 +1,6 @@
 import { type AbstractBlock, Cursor } from "@asciidoctor/core";
 import type { AsciidoctorBlock, LiteralLoad } from "./asciidoctor-adapter";
+import { includeDirectivePattern } from "./book-entry/reader-directive-patterns";
 import type { AttributeListReadings } from "./metadata-parser";
 import { officialMetadata } from "./metadata-parser";
 import type {
@@ -7,6 +8,7 @@ import type {
 	AbundantNode,
 	AsciidoctorLayer,
 	DirectiveNode,
+	IncludeAttributes,
 	MetadataNode,
 	SectionNode,
 	SourceLayer,
@@ -32,6 +34,8 @@ export function finishLiteralReading(
 		readonly attributeLists: AttributeListReadings;
 		readonly literal: LiteralLoad;
 		readonly titleSource: SourceLayer | undefined;
+		// include 方括号里的原文 → 官方的拆法（parser-core 先读好：官方的 parseAttributes 是异步的）。
+		readonly includeAttributes: ReadonlyMap<string, IncludeAttributes>;
 	},
 ): AbundantDocument {
 	const readMetadata = (node: MetadataNode) =>
@@ -50,6 +54,20 @@ export function finishLiteralReading(
 	forEachNode(document.children, (node) => {
 		if (node.kind === "section") {
 			literalSection(node, input.lineTable, document, renamed);
+		}
+		if (node.kind === "discreteHeading") {
+			const anchor = sectionAnchorId(lineText(input.lineTable, node.line));
+			node.ids = [
+				...new Set([
+					...(node.metadata ?? []).flatMap((item) => item.ids ?? []),
+					...(anchor === undefined ? [] : [anchor]),
+				]),
+			];
+		}
+		if (node.kind === "include") {
+			node.attributes = {
+				...(input.includeAttributes.get(node.attrlist) ?? {}),
+			};
 		}
 	});
 
@@ -246,6 +264,32 @@ function literalSection(
 	}
 }
 
+// include 方括号里的原文交给官方的 parseAttributes，不开替换（与块的 attrlist 同一个做法，09 号书第 8 章）。同一段原文
+// 只读一次。
+export async function readIncludeAttributes(
+	literal: LiteralLoad,
+	read: (text: string) => Promise<Record<string, unknown>>,
+): Promise<Map<string, IncludeAttributes>> {
+	const readings = new Map<string, IncludeAttributes>([["", {}]]);
+	for (const directive of literal.directives) {
+		const attrlist =
+			directive.kind === "include"
+				? includeDirectivePattern.exec(directive.text)?.groups?.attrlist
+				: undefined;
+		if (attrlist === undefined || readings.has(attrlist)) {
+			continue;
+		}
+		const attributes: IncludeAttributes = {};
+		for (const [key, value] of Object.entries(await read(attrlist))) {
+			if (typeof value === "string" || value === null) {
+				attributes[key] = value;
+			}
+		}
+		readings.set(attrlist, attributes);
+	}
+	return readings;
+}
+
 // 作者写下的 ID：官方读掉的每一行 metadata 里的、节标题末尾的与行内锚点的。目标只留 ID 是其中之一的：
 // 属性替换过的、官方生成的 ID 不是写下的字。
 function writtenIds(
@@ -268,7 +312,7 @@ function writtenIds(
 		}
 	}
 	forEachNode(document.children, (node) => {
-		if (node.kind === "section") {
+		if (node.kind === "section" || node.kind === "discreteHeading") {
 			for (const id of node.ids) ids.add(id);
 		}
 	});
@@ -392,6 +436,7 @@ function parseStyleShorthand(raw: string): {
 function literalDirectives(input: {
 	readonly lineTable: LineTable;
 	readonly literal: LiteralLoad;
+	readonly includeAttributes: ReadonlyMap<string, IncludeAttributes>;
 }): DirectiveNode[] {
 	return input.literal.directives
 		.filter(
@@ -409,13 +454,27 @@ function literalDirectives(input: {
 					"leveloffset",
 				].includes(directive.kind),
 		)
-		.map((directive) => ({
-			kind: "directive" as const,
-			name: directive.kind,
-			line: directive.line,
-			raw: directive.text,
-			sourceSpan: spanForLineText(input.lineTable, directive.line, 1),
-		}))
+		.map((directive): DirectiveNode => {
+			const include =
+				directive.kind === "include"
+					? includeDirectivePattern.exec(directive.text)?.groups
+					: undefined;
+			return {
+				kind: "directive",
+				name: directive.kind,
+				line: directive.line,
+				raw: directive.text,
+				sourceSpan: spanForLineText(input.lineTable, directive.line, 1),
+				...(include
+					? {
+							target: include.target ?? "",
+							attributes: {
+								...(input.includeAttributes.get(include.attrlist ?? "") ?? {}),
+							},
+						}
+					: {}),
+			};
+		})
 		.sort((left, right) => left.line - right.line);
 }
 
