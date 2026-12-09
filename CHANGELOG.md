@@ -4,13 +4,15 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
-## Unreleased
+## 0.9.1 - 2026-12-10
 
 ### Fixed
 
 - Xrefs inside a listing or literal block whose `subs` include macros (`[subs=+macros]`, `subs=normal`) are now found: whether a block's text is scanned follows the block's actual substitutions instead of its kind (book 09, chapter 7).
 - `[[[id]]]` outside a bibliography list is an inline anchor, as Asciidoctor converts it (`[` + anchor `id` + `]`); it used to be skipped (book 09, chapter 8).
 - The CLI did nothing when run through a symbolic link (as `pnpm`'s `link:` installs it): it now compares real paths to decide whether it was run directly.
+
+Projections of 19 real books in book-entry mode are identical to 0.9.0 triple for triple. Their object models differ only by four inline anchors in book 09, written as `[[[id]]]` inside backticks, which the second fix now reads; their IDs were already address labels of the same heading.
 
 ### Added
 

@@ -22,6 +22,7 @@ The pretty tree format is designed for terminal reading. Its shape is intentiona
 - Official Asciidoctor binding data for xrefs: `href`, `refid`, `path`, `fragment`, `resolvedId`, `resolvedType`, and `reftext`.
 - Pretty tree output for terminal inspection and JSON output for automation.
 - Explicit book-entry mode for parsing an entry file plus supported full-file includes with origin source coordinates.
+- Literal mode for reading one file as written: includes stay include nodes, every branch of a conditional is read, and only text the author wrote is handed out, never values Asciidoctor evaluated.
 - RDF 1.2 graph, Turtle, and JSON-LD output through the single `rdf12` projection for source-aware graph queries, frontend consumption, and line-based edit loops.
 
 The primary artifact is the TypeScript object. Pretty text, JSON, RDF 1.2 Turtle, and RDF 1.2 JSON-LD are projections of the same parsed document.
