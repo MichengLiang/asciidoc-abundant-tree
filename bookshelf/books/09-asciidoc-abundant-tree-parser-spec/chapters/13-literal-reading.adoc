@@ -1,0 +1,54 @@
+== 照字面读一个文件
+
+literal mode 照写下的样子读一个文件：`include` 不展开，条件指令的各个分支都读，层级偏移不生效，属性引用照写下的字。结构仍由 Asciidoctor 定，交出的字取自源文本。它服务于把文件读成容器模型的读者（quire 的 AsciiDoc 前端，见 quire 书帖《AsciiDoc 前端》一部）；single-file mode 照旧。
+
+=== 为什么要照字面
+
+single-file mode 交出的是 Asciidoctor 求值以后的结构：预处理在读行时执行，条件不成立的那一支在交给解析器之前就丢了，`include` 在 secure 下换成一段链接，`:leveloffset:` 改了后面标题的层级，标题与 attrlist 里的属性引用被替换。把源文本读成容器的读者要的是作者写下的样子：一份文件的每一行都改得到，被条件排除的定义也是一个容器，`include` 是写下它的那一行里的一处引用。
+
+=== 开关
+
+出处补丁给 `load` 加一个选项 `literal`，默认关。打开时，`PreprocessorReader` 读行的那一处（`#processLineSync`）这样处理未转义的指令：
+
+* 条件指令（`ifdef`、`ifndef`、`ifeval`、`endif`）：记下行号与原文，从行流里拿走，不求值，不进入跳过的状态；两支的内容照常交给解析器。条件成立时 Asciidoctor 自己也这样拿走指令行。
+* `include`：记下行号与原文，原样留在行流里，不展开。
+
+转义的指令、注释块里的行照官方的读法。`:leveloffset:` 属性条目记下，不生效：它唯一的用处是夹在 `include` 前后，`include` 不展开，它也就不该改这个文件里的层级。
+
+开关关着时读法不变，补丁只记录（第 11 章「带出处的 core」），官方 core 与补丁版 core 转出的 HTML 逐字节相同照旧成立。
+
+开关写在补丁里，不在外面换方法：4.4.0 的 `#peekLineSync` 只在实例的 `processLine` 与原型上的是同一个函数时走同步快路，从外面换掉 `processLine` 会被悄悄绕过，绕过时 `include` 照样展开，不报错。
+
+=== 文件包含读成一个块
+
+literal mode 登记一个名为 `include` 的块宏：留在行流里的 `include` 行由它读成一个块，上方的块属性（`[preface]`、`[partintro]`、`[#id]`）挂在这个块上。只把指令行拿走，上方的块属性就没了归属，一层层叠到下一个块上：一本书的 `book.adoc` 里，前置部分各自的 `[preface]` 会全部落在第一个部标题上。listing、表格单元格里的 `include` 是原样的字，只有指令的记录，没有块，也就没有上方的属性。文档头里的 `include` 让文档头结束，结构不受影响，不另处理。
+
+=== 交出什么
+
+`parseAbundantTree({ sourcePath, sourceText, mode: "literal" })` 交出 `AbundantDocument`，模型与 single-file 相同；`sourceText` 给出时不读文件系统，`sourcePath` 只作文档名与相对路径的基准。与 single-file 不同的几处：
+
+* 标题照写下的字：文档标题、节与 discrete 标题的 `title` 取官方的原始标题（不替换属性，末尾的锚点不算）。
+* 文档标题带 `line` 与 `metadata`：官方读文档头之前确认读掉的 metadata 行。
+* 节的 `ids` 是作者写下的全部 ID：标题上方的与标题末尾的 `[[id]]` 都在；官方生成的照旧标 `idOrigin`。
+* metadata 的 attrlist 除 `ids`、`roles`、`attributes` 外，另交 `style`（第一个位置属性按简写拆出的 style）与 `options`；值照写下的字，拆的时候不替换属性。
+* `include` 节点：`kind` 是 `include`，带行号、指令原行、写下的目标、方括号里的原文与上方的 metadata（listing 里的没有块，只在 `directives` 里）。
+* 文档上的 `directives`：每一条预处理指令的行号、种类与原文，按行号排。
+* 描述列表留在节的子块里，不摘成 `descriptionMetadata`：“标题下第一个描述列表是字段”是读者的约定，由读者照它自己的规则读。条目的术语（原文与坐标）、说明的文字坐标与挂上来的块都在。
+* 交叉引用与锚点照第 8 章：扫描器给位置，官方确认，`raw` 与目标照写下的字。
+
+交出的字只取自三处：补丁记下的 metadata 原行、官方的原始标题、源文本里的一截。官方求过值的字段（转换过的标题、替换过的属性值、生成的 ID、`refid`）不当作写下的字交出。
+
+=== 连读
+
+[source,bash]
+----
+asciidoc-abundant-tree --serve --mode literal
+----
+
+stdin 一行一个请求：`{"path": "...", "text": "..."}`；stdout 对每个请求交回一行：`{"path": "...", "document": ...}`，`document` 是 JSON 序列化的 `AbundantDocument`，读失败时是 `{"path": "...", "error": "..."}`。stdin 结束时进程退出。Asciidoctor 的日志进 `toolDiagnostics`，不写 stderr。一个进程读一批文件，Node 启动与导入只付一次：一次投影读几百个文件，按文件起进程要多付几十倍的时间。
+
+=== 验收
+
+* 开关关：现有测试与 HTML 逐字节对照照旧通过。
+* 开关开，夹具至少有：`include` 写在文档头、正文、listing 与表格单元格里，正文里的带 `[preface]` 一类块属性；`ifdef`、`ifndef` 两支各写一个节；`:leveloffset: +1` 之后的标题；同一个文件定义 `:x: 甲`，再在标题、attrlist 的值、块锚点、xref 的目标与 `rel=`、`include` 的目标与参数里写 `{x}`：交出的结构里没有一处“甲”，每个写下的目标都等于源文本里那一截；`[#a]` 加标题末尾的 `[[b]]`，两个都是节的 ID；标题下的描述列表留在子块里。
+* 连读：两个请求交回两行，坏的请求交回 `error`，下一个照常读。

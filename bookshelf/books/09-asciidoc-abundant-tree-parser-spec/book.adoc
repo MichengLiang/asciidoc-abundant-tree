@@ -19,6 +19,8 @@ include::chapters/02-consumer-actions.adoc[]
 
 include::chapters/03-single-file-input.adoc[]
 
+include::chapters/13-literal-reading.adoc[]
+
 = 公共数据模型
 
 [partintro]
