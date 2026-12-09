@@ -15,6 +15,8 @@ export type {
 	AbundantNode,
 	AnchorOccurrenceNode,
 	AsciidoctorLayer,
+	DirectiveNode,
+	IncludeNode,
 	IncludeResolution,
 	IncludeResolver,
 	IncludeResolverRequest,

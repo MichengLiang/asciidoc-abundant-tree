@@ -1,0 +1,443 @@
+import { type AbstractBlock, Cursor } from "@asciidoctor/core";
+import type { AsciidoctorBlock, LiteralLoad } from "./asciidoctor-adapter";
+import type { AttributeListReadings } from "./metadata-parser";
+import { officialMetadata } from "./metadata-parser";
+import type {
+	AbundantDocument,
+	AbundantNode,
+	AsciidoctorLayer,
+	DirectiveNode,
+	MetadataNode,
+	SectionNode,
+	SourceLayer,
+	TitleNode,
+} from "./model";
+import { definedObject } from "./object-utils";
+import {
+	asciidocCellDocuments,
+	childBlocksOf,
+	documentTitleLine,
+} from "./official-block-utils";
+import { walkOfficialBlocks } from "./official-block-walker";
+import { type LineTable, lineText, spanForLineText } from "./source-lines";
+import { addressOf } from "./xref-recognition";
+
+// literal mode 的收尾（09 号书第 13 章「交出什么」）：交出的字只取自补丁记下的 metadata 原行、官方的原始标题与源文本。
+// 结构仍是官方读出的；官方求过值的字（替换过的标题与属性值、生成的 ID、xref 的 refid 与 href）不交出。
+export function finishLiteralReading(
+	document: AbundantDocument,
+	input: {
+		readonly officialDocument: AsciidoctorBlock;
+		readonly lineTable: LineTable;
+		readonly attributeLists: AttributeListReadings;
+		readonly literal: LiteralLoad;
+		readonly titleSource: SourceLayer | undefined;
+	},
+): AbundantDocument {
+	const readMetadata = (node: MetadataNode) =>
+		literalMetadata(node, input.attributeLists);
+	forEachNode(document.children, (node) => {
+		if (node.kind === "metadata") {
+			readMetadata(node);
+		}
+		if ("metadata" in node && Array.isArray(node.metadata)) {
+			node.metadata.forEach(readMetadata);
+		}
+	});
+
+	const title = literalTitle(input, readMetadata);
+	const renamed = new Map<string, string | undefined>();
+	forEachNode(document.children, (node) => {
+		if (node.kind === "section") {
+			literalSection(node, input.lineTable, document, renamed);
+		}
+	});
+
+	const written = writtenIds(input, document);
+	const targets = document.targets.filter(
+		(target) =>
+			target.idOrigin !== "asciidoctor-generated" && written.has(target.id),
+	);
+	for (const xref of document.xrefOccurrences) {
+		delete xref.selector;
+		delete xref.document;
+		Object.assign(
+			xref,
+			addressOf(xref.target, {
+				path: xref.asciidoctor?.path,
+				refid: xref.asciidoctor?.refid,
+			}),
+		);
+	}
+
+	const literalDocument: AbundantDocument = {
+		...document,
+		...(title ? { title } : {}),
+		targets,
+		toolDiagnostics: [
+			...document.toolDiagnostics,
+			...input.literal.logMessages().map(
+				(message) =>
+					definedObject({
+						level: logLevel(message.severity),
+						code: "asciidoctor.log",
+						message: message.text,
+						source:
+							message.line === undefined
+								? undefined
+								: spanForLineText(input.lineTable, message.line, 1),
+					}) as AbundantDocument["toolDiagnostics"][number],
+			),
+		],
+		directives: literalDirectives(input),
+	};
+	if (!title) {
+		delete literalDocument.title;
+	}
+	const relabel = (node: { containingSectionId?: string }) => {
+		const id = node.containingSectionId;
+		if (id === undefined || !renamed.has(id)) {
+			return;
+		}
+		const next = renamed.get(id);
+		if (next === undefined) {
+			delete node.containingSectionId;
+		} else {
+			node.containingSectionId = next;
+		}
+	};
+	for (const node of [
+		...literalDocument.targets,
+		...literalDocument.xrefOccurrences,
+		...literalDocument.anchorOccurrences,
+		...literalDocument.headingInlineMetadataOccurrences,
+	]) {
+		relabel(node);
+		reduceLayer(node);
+	}
+	if (literalDocument.title) {
+		reduceLayer(literalDocument.title);
+	}
+	forEachNode(literalDocument.children, reduceLayer);
+	return literalDocument;
+}
+
+// literal mode 拿走了条件指令行。官方往前多看几行再退回时（peekLines），退回的行数不算其间拿走的指令行，游标的行号
+// 因此多出一行，块的 source location 跟着错开（实测：`ifdef::x[]` 下面的段落报在下一行；条件成立时官方自己拿走
+// 指令行也是这样）。块读进的第一行由出处补丁按行记下（sourceRange.start），是源文里的行号：有它的块，坐标取它。
+// 在官方坐标的补正（completeOfficialSourceLocations）之后做：sourceRange 本来就是源行，不经那几处换算。
+export function alignLiteralSourceLocations(
+	officialDocument: AsciidoctorBlock,
+): void {
+	const visit = (block: AsciidoctorBlock) => {
+		const line = block.sourceRange?.start?.line;
+		const location = block.getSourceLocation?.();
+		if (line !== undefined && location && location.getLineNumber?.() !== line) {
+			(block as unknown as AbstractBlock).sourceLocation = new Cursor(
+				location.getFile?.(),
+				location.getDirectory?.(),
+				location.getPath?.(),
+				line,
+			) as unknown as AbstractBlock["sourceLocation"];
+		}
+		for (const child of childBlocksOf(block)) visit(child);
+		for (const cell of asciidocCellDocuments(block)) {
+			for (const child of childBlocksOf(cell)) visit(child);
+		}
+	};
+	for (const block of childBlocksOf(officialDocument)) visit(block);
+}
+
+// 官方层只留结构事实：context 与 nodeName；两样都没有时不留这一层。
+function structuralLayer(
+	layer: AsciidoctorLayer | undefined,
+): AsciidoctorLayer | undefined {
+	const kept = definedObject({
+		context: layer?.context,
+		nodeName: layer?.nodeName,
+	}) as AsciidoctorLayer;
+	return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
+function reduceLayer(node: { asciidoctor?: AsciidoctorLayer }): void {
+	const layer = structuralLayer(node.asciidoctor);
+	if (layer) node.asciidoctor = layer;
+	else delete node.asciidoctor;
+}
+
+// 文档标题：官方读文档头时留下的原始标题；没有标题行时（标题来自 doctitle 属性或第一节）不交标题。
+function literalTitle(
+	input: {
+		readonly officialDocument: AsciidoctorBlock;
+		readonly lineTable: LineTable;
+		readonly attributeLists: AttributeListReadings;
+		readonly titleSource: SourceLayer | undefined;
+	},
+	readMetadata: (node: MetadataNode) => void,
+): TitleNode | undefined {
+	const line = documentTitleLine(input.officialDocument);
+	const header = input.officialDocument.getHeader?.();
+	const raw = header?.rawTitle;
+	if (line === undefined || !header || raw === undefined || raw === null) {
+		return undefined;
+	}
+	const metadata = officialMetadata(
+		input.lineTable,
+		header,
+		input.attributeLists,
+	).map((surface) => surface.node);
+	metadata.forEach(readMetadata);
+	return definedObject({
+		kind: "title",
+		text: stripSectionAnchor(raw),
+		line,
+		metadata: metadata.length > 0 ? metadata : undefined,
+		source: input.titleSource,
+		asciidoctor: definedObject({
+			context: input.officialDocument.getContext?.(),
+			nodeName: input.officialDocument.getNodeName?.(),
+		}) as AsciidoctorLayer,
+	}) as TitleNode;
+}
+
+// 节标题末尾、前面隔着空格的 [[id]]，照 Asciidoctor.js 4.4.0 的 InlineSectionAnchorRx（rx.js 283 行）。官方只在节的
+// metadata 里没有 ID 时把它从标题摘下当作节的 ID（parser.js parseSectionTitle）；作者两样都写时，它留在标题里。
+const sectionAnchorPattern =
+	/ (\\)?\[\[([\p{Alphabetic}_:][\p{Alphabetic}\p{N}\p{Pc}\-:.]*)(?:, *(.+?))?\]\]$/u;
+
+export function stripSectionAnchor(title: string): string {
+	const match = sectionAnchorPattern.exec(title);
+	return match && !match[1] ? title.slice(0, match.index) : title;
+}
+
+function sectionAnchorId(line: string): string | undefined {
+	const match = sectionAnchorPattern.exec(line.trimEnd());
+	return match && !match[1] ? match[2] : undefined;
+}
+
+// 节的 ID 是作者写下的全部 ID：metadata 里的与标题末尾的 [[id]]。官方生成的 ID 不是写下的字，不交出，idOrigin 照旧标着。
+function literalSection(
+	section: SectionNode,
+	lineTable: LineTable,
+	document: AbundantDocument,
+	renamed: Map<string, string | undefined>,
+): void {
+	const before = section.ids[0];
+	const officialId = section.asciidoctor?.resolvedId;
+	const anchor =
+		section.line === undefined
+			? undefined
+			: sectionAnchorId(lineText(lineTable, section.line));
+	const ids = [
+		...(section.metadata ?? []).flatMap((node) => node.ids ?? []),
+		...(anchor === undefined ? [] : [anchor]),
+	];
+	section.ids = [...new Set(ids)];
+	section.title = stripSectionAnchor(section.title);
+	if (before !== undefined) {
+		renamed.set(before, section.ids[0]);
+	}
+	const target = document.targets.find(
+		(candidate) =>
+			candidate.targetType === "section" && candidate.id === officialId,
+	);
+	if (target) {
+		target.title = section.title;
+	}
+}
+
+// 作者写下的 ID：官方读掉的每一行 metadata 里的、节标题末尾的与行内锚点的。目标只留 ID 是其中之一的：
+// 属性替换过的、官方生成的 ID 不是写下的字。
+function writtenIds(
+	input: {
+		readonly officialDocument: AsciidoctorBlock;
+		readonly lineTable: LineTable;
+		readonly attributeLists: AttributeListReadings;
+	},
+	document: AbundantDocument,
+): Set<string> {
+	const ids = new Set<string>();
+	for (const surface of walkOfficialBlocks(input.officialDocument)) {
+		for (const { node } of officialMetadata(
+			input.lineTable,
+			surface.block,
+			input.attributeLists,
+		)) {
+			literalMetadata(node, input.attributeLists);
+			for (const id of node.ids ?? []) ids.add(id);
+		}
+	}
+	forEachNode(document.children, (node) => {
+		if (node.kind === "section") {
+			for (const id of node.ids) ids.add(id);
+		}
+	});
+	for (const anchor of document.anchorOccurrences) {
+		for (const id of anchor.ids) ids.add(id);
+	}
+	return ids;
+}
+
+// attrlist 照官方拆：命名属性取官方的 parseAttributes（不替换），第一个位置属性照官方的简写读法拆出 style、id、role
+// 与 option（parser.js parseStyleAttribute）。`%名字` 与 options=、opts= 里的名字是 options；官方把后者读成
+// `名字-option`，那不是作者写下的名字，不留在 attributes 里。
+function literalMetadata(
+	node: MetadataNode,
+	attributeLists: AttributeListReadings,
+): void {
+	if (node.metadataKind !== "attrlist" && node.metadataKind !== "id") {
+		return;
+	}
+	const inner = /^\[([^\]]+)\]$/u.exec(node.raw)?.[1];
+	const official = inner === undefined ? undefined : attributeLists.get(inner);
+	if (official === undefined) {
+		return;
+	}
+	const ids: string[] = [];
+	const roles: string[] = [];
+	const options: string[] = [];
+	const attributes: Record<string, string | number | boolean> = {};
+	let style: string | undefined;
+	for (const [key, value] of Object.entries(official)) {
+		if (typeof value !== "string" || /^\d+$/u.test(key)) {
+			continue;
+		}
+		if (key.endsWith("-option")) {
+			options.push(key.slice(0, -"-option".length));
+			continue;
+		}
+		attributes[key] = value;
+	}
+	if (typeof attributes.id === "string") ids.push(attributes.id);
+	if (typeof attributes.role === "string") {
+		roles.push(...attributes.role.split(" ").filter(Boolean));
+	}
+	if (typeof attributes.style === "string") style = attributes.style;
+	const first = official["1"];
+	if (typeof first === "string") {
+		const shorthand = parseStyleShorthand(first);
+		style = shorthand.style ?? style;
+		ids.unshift(...shorthand.ids);
+		roles.unshift(...shorthand.roles);
+		options.unshift(...shorthand.options);
+	}
+	node.ids = ids;
+	node.roles = roles;
+	node.attributes = attributes;
+	if (style === undefined) delete node.style;
+	else node.style = style;
+	if (options.length === 0) delete node.options;
+	else node.options = options;
+}
+
+// 照 Asciidoctor.js 4.4.0 Parser.parseStyleAttribute（parser.js）：带空格的不拆；按 . # % 切出 role、id、option，
+// 第一段是 style；空的一段官方只报 warning、不收。Parser 不在公开导出里，所以照抄这几行。
+function parseStyleShorthand(raw: string): {
+	style?: string;
+	ids: string[];
+	roles: string[];
+	options: string[];
+} {
+	const parsed = {
+		ids: [] as string[],
+		roles: [] as string[],
+		options: [] as string[],
+	};
+	if (raw.includes(" ")) {
+		return { style: raw, ...parsed };
+	}
+	let name: "style" | "role" | "id" | "option" = "style";
+	let accum = "";
+	let style: string | undefined;
+	let marked = false;
+	const flush = () => {
+		if (name === "style") {
+			if (accum !== "") style = accum;
+		} else if (accum !== "") {
+			if (name === "id") parsed.ids.splice(0, parsed.ids.length, accum);
+			else if (name === "role") parsed.roles.push(accum);
+			else parsed.options.push(accum);
+		}
+	};
+	for (const character of raw) {
+		const next =
+			character === "."
+				? "role"
+				: character === "#"
+					? "id"
+					: character === "%"
+						? "option"
+						: undefined;
+		if (next === undefined) {
+			accum += character;
+			continue;
+		}
+		flush();
+		accum = "";
+		name = next;
+		marked = true;
+	}
+	if (!marked) {
+		return { style: raw, ...parsed };
+	}
+	flush();
+	return definedObject({ style, ...parsed }) as {
+		style?: string;
+		ids: string[];
+		roles: string[];
+		options: string[];
+	};
+}
+
+function literalDirectives(input: {
+	readonly lineTable: LineTable;
+	readonly literal: LiteralLoad;
+}): DirectiveNode[] {
+	return input.literal.directives
+		.filter(
+			(
+				directive,
+			): directive is typeof directive & {
+				kind: DirectiveNode["name"];
+			} =>
+				[
+					"ifdef",
+					"ifndef",
+					"ifeval",
+					"endif",
+					"include",
+					"leveloffset",
+				].includes(directive.kind),
+		)
+		.map((directive) => ({
+			kind: "directive" as const,
+			name: directive.kind,
+			line: directive.line,
+			raw: directive.text,
+			sourceSpan: spanForLineText(input.lineTable, directive.line, 1),
+		}))
+		.sort((left, right) => left.line - right.line);
+}
+
+function logLevel(severity: string): "info" | "warning" | "error" {
+	if (severity === "ERROR" || severity === "FATAL") return "error";
+	if (severity === "WARN" || severity === "WARNING") return "warning";
+	return "info";
+}
+
+function forEachNode(
+	nodes: readonly AbundantNode[] | undefined,
+	visit: (node: AbundantNode) => void,
+): void {
+	for (const node of nodes ?? []) {
+		visit(node);
+		forEachNode(node.children, visit);
+		if (node.kind === "descriptionList") {
+			forEachNode(node.items, visit);
+		}
+		if (node.kind === "descriptionListItem") {
+			forEachNode(node.terms, visit);
+			if (node.description) forEachNode([node.description], visit);
+		}
+	}
+}

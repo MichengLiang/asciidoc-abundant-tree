@@ -72,6 +72,9 @@ export type NodeBase = {
 export type TitleNode = NodeBase & {
 	kind: "title";
 	text: string;
+	// literal mode：标题所在的行，与官方读文档头之前确认读掉的 metadata 行。
+	line?: number;
+	metadata?: MetadataNode[];
 };
 
 export type MetadataNode = NodeBase & {
@@ -85,6 +88,9 @@ export type MetadataNode = NodeBase & {
 	// 位置属性里的 heading complex property marker（`[source,yaml,for]`）。marker 是作者写下的一个词，不是名为
 	// `for` 的命名属性，所以不放进 attributes：attributes 只装官方认下的命名属性，标题的字段从那里来。
 	markers?: ("for" | "forSelector")[];
+	// literal mode：第一个位置属性按简写拆出的 style，与 options（`%名字` 与 options=、opts= 里的名字）。
+	style?: string;
+	options?: string[];
 };
 
 export type SectionNode = NodeBase & {
@@ -227,6 +233,28 @@ export type TargetNode = NodeBase & {
 	containingSectionId?: string;
 };
 
+// literal mode：留在行流里、由名为 include 的块宏读成块的 include 指令行（09 号书第 13 章）。
+export type IncludeNode = NodeBase & {
+	kind: "include";
+	line: number;
+	// 指令原行。
+	raw: string;
+	// 写下的目标与方括号里的原文，不替换属性。
+	target: string;
+	attrlist: string;
+	metadata?: MetadataNode[];
+	span?: LineSpan;
+};
+
+// literal mode：一条预处理指令（ifdef、ifndef、ifeval、endif、include）或没有生效的 :leveloffset: 条目。
+export type DirectiveNode = {
+	kind: "directive";
+	name: "ifdef" | "ifndef" | "ifeval" | "endif" | "include" | "leveloffset";
+	line: number;
+	raw: string;
+	sourceSpan?: SourceSpan;
+};
+
 export type TextNode = NodeBase & {
 	kind: "text";
 	value: string;
@@ -242,6 +270,7 @@ export type AbundantNode =
 	| ParagraphNode
 	| ListingNode
 	| TableNode
+	| IncludeNode
 	| DescriptionListNode
 	| DescriptionListItemNode
 	| DescriptionTermNode
@@ -261,7 +290,7 @@ export type AbundantDocument = {
 	sourcePath: string;
 	sourceText?: string;
 	sourceFiles?: SourceFileNode[];
-	mode: "single-file" | "book-entry";
+	mode: "single-file" | "book-entry" | "literal";
 	parser: ParserInfo;
 	title?: TitleNode;
 	children: AbundantNode[];
@@ -270,12 +299,21 @@ export type AbundantDocument = {
 	anchorOccurrences: AnchorOccurrenceNode[];
 	headingInlineMetadataOccurrences: HeadingInlineMetadataOccurrenceNode[];
 	toolDiagnostics: ToolDiagnostic[];
+	// literal mode：文件里每一条预处理指令，按行号排。
+	directives?: DirectiveNode[];
 };
 
 export type ParseAbundantTreeOptions =
 	| {
 			sourcePath: string;
 			mode?: "single-file";
+	  }
+	| {
+			// literal mode 照写下的样子读一个文件（09 号书第 13 章）。给了 sourceText 时不读文件系统，
+			// sourcePath 只作文档名与相对路径的基准。
+			sourcePath: string;
+			sourceText?: string;
+			mode: "literal";
 	  }
 	| {
 			sourcePath: string;

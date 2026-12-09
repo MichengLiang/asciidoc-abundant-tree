@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { loadLiteralSource } from "./asciidoctor-adapter";
 import { createAsciidoctorFileAdapter } from "./asciidoctor-file-adapter";
 import { constructionError } from "./book-entry/diagnostics";
 import { preprocessBookEntryWithOfficialReader } from "./book-entry/official-reader-preprocessor";
@@ -62,6 +63,20 @@ export async function parseAbundantTree(
 			),
 		);
 		return document;
+	}
+	if (options.mode === "literal") {
+		const sourceText = options.sourceText ?? readFileSync(sourcePath, "utf8");
+		const literal = await loadLiteralSource(sourceText, sourcePath);
+		return parseAsciidoctorDocument({
+			officialDocument: literal.document,
+			adapter,
+			lineTable: buildLineTable(sourceText),
+			sourcePath,
+			sourceText,
+			mode: "literal",
+			sourceIdentity: nodeSourceIdentity,
+			literal,
+		});
 	}
 	if (options.mode !== undefined && options.mode !== "single-file") {
 		throw new Error(`Unsupported mode: ${String(options.mode)}.`);

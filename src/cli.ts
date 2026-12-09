@@ -3,13 +3,15 @@
 import { existsSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import process from "node:process";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
 import { rdf12 } from "./index";
 import type { OutputFormat, ParseAbundantTreeOptions } from "./model";
 import { parseAbundantTree } from "./parser";
 import { formatAbundantTree, serializeAbundantTreeToJson } from "./serializers";
 
 type CliOutputFormat = OutputFormat | "adoc" | "rdf12" | "rdf12-json-ld";
-type CliMode = "single-file" | "book-entry";
+type CliMode = "single-file" | "book-entry" | "literal";
 
 export type CliResult = {
 	code: number;
@@ -20,11 +22,12 @@ export type CliResult = {
 const USAGE = `Usage:
   asciidoc-abundant-tree <file.adoc> [--json]
   asciidoc-abundant-tree <file.adoc> [--format tree|json|adoc|rdf12|rdf12-json-ld]
-  asciidoc-abundant-tree <file.adoc> [--mode single-file|book-entry]
+  asciidoc-abundant-tree <file.adoc> [--mode single-file|book-entry|literal]
   asciidoc-abundant-tree <file.adoc> [--document-root <root>]
+  asciidoc-abundant-tree --serve --mode literal
   asciidoc-abundant-tree --help
 
-Default mode is single-file. In book-entry mode, --document-root is the relativePath basis and path boundary; when omitted it defaults to the current working directory. JSON is a machine-friendly projection of the same TypeScript document model. ADOC output writes the parser input source; in book-entry mode that source is the include-expanded logical document. RDF 1.2 output is available as Turtle text or JSON-LD.`;
+Default mode is single-file. Literal mode reads a file as written: include is not expanded, every branch of a conditional is read, :leveloffset: has no effect and attribute references keep their written text. --serve --mode literal reads one JSON request per stdin line, {"path": "...", "text": "..."}, and writes one JSON line per request to stdout, {"path": "...", "document": ...} or {"path": "...", "error": "..."}; it exits when stdin ends. In book-entry mode, --document-root is the relativePath basis and path boundary; when omitted it defaults to the current working directory. JSON is a machine-friendly projection of the same TypeScript document model. ADOC output writes the parser input source; in book-entry mode that source is the include-expanded logical document. RDF 1.2 output is available as Turtle text or JSON-LD.`;
 
 export async function runCli(args: string[]): Promise<CliResult> {
 	let parsed: ReturnType<typeof parseArgs>;
@@ -44,6 +47,14 @@ export async function runCli(args: string[]): Promise<CliResult> {
 			code: 0,
 			stdout: USAGE,
 			stderr: "",
+		};
+	}
+
+	if (parsed.serve) {
+		return {
+			code: 1,
+			stdout: "",
+			stderr: "--serve reads requests from stdin; run it as a process.",
 		};
 	}
 
@@ -132,12 +143,14 @@ export async function runCli(args: string[]): Promise<CliResult> {
 
 function parseArgs(args: string[]): {
 	help: boolean;
+	serve: boolean;
 	sourcePath: string | undefined;
 	format: CliOutputFormat;
 	mode: CliMode;
 	documentRoot: string | undefined;
 } {
 	let help = false;
+	let serve = false;
 	let sourcePath: string | undefined;
 	let format: CliOutputFormat = "tree";
 	let mode: CliMode = "single-file";
@@ -152,6 +165,11 @@ function parseArgs(args: string[]): {
 
 		if (arg === "--help" || arg === "-h") {
 			help = true;
+			continue;
+		}
+
+		if (arg === "--serve") {
+			serve = true;
 			continue;
 		}
 
@@ -182,9 +200,13 @@ function parseArgs(args: string[]): {
 		if (arg === "--mode") {
 			const next = args[index + 1];
 			requireOptionValue(next, "--mode");
-			if (next !== "single-file" && next !== "book-entry") {
+			if (
+				next !== "single-file" &&
+				next !== "book-entry" &&
+				next !== "literal"
+			) {
 				throw new Error(
-					`Unsupported mode: ${next}. Expected single-file or book-entry.`,
+					`Unsupported mode: ${next}. Expected single-file, book-entry, or literal.`,
 				);
 			}
 			mode = next;
@@ -212,7 +234,60 @@ function parseArgs(args: string[]): {
 		throw new Error(`Unexpected extra argument: ${arg}`);
 	}
 
-	return { help, sourcePath, format, mode, documentRoot };
+	if (serve && mode !== "literal") {
+		throw new Error("--serve requires --mode literal.");
+	}
+	if (serve && sourcePath !== undefined) {
+		throw new Error("--serve reads its files from stdin; do not pass a file.");
+	}
+
+	return { help, serve, sourcePath, format, mode, documentRoot };
+}
+
+// 连读（09 号书第 13 章「连读」）：stdin 一行一个请求，stdout 对每个请求交回一行，按请求的先后。一个进程读一批文件，
+// Node 启动与导入只付一次。读失败的请求交回 error，下一个照常读；stderr 不写。
+export async function serveLiteral(
+	input: Readable,
+	output: Writable,
+): Promise<void> {
+	const lines = createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY });
+	for await (const line of lines) {
+		if (line.trim() === "") {
+			continue;
+		}
+		output.write(`${JSON.stringify(await serveRequest(line))}\n`);
+	}
+}
+
+async function serveRequest(line: string): Promise<{
+	path: string | null;
+	document?: unknown;
+	error?: string;
+}> {
+	let path: string | null = null;
+	try {
+		const request: unknown = JSON.parse(line);
+		if (request === null || typeof request !== "object") {
+			throw new Error(
+				'A request is a JSON object {"path": "...", "text": "..."}.',
+			);
+		}
+		const { path: requestPath, text } = request as Record<string, unknown>;
+		if (typeof requestPath === "string") {
+			path = requestPath;
+		}
+		if (typeof requestPath !== "string" || typeof text !== "string") {
+			throw new Error('A request needs a string "path" and a string "text".');
+		}
+		const document = await parseAbundantTree({
+			sourcePath: requestPath,
+			sourceText: text,
+			mode: "literal",
+		});
+		return { path, document: serializeAbundantTreeToJson(document) };
+	} catch (error) {
+		return { path, error: formatError(error) };
+	}
 }
 
 function requireOptionValue(
@@ -235,6 +310,9 @@ function parserOptions(
 			mode: "book-entry",
 			documentRoot,
 		};
+	}
+	if (parsed.mode === "literal") {
+		return { sourcePath: inputPath, mode: "literal" };
 	}
 	return {
 		sourcePath: inputPath,
@@ -260,8 +338,21 @@ function formatError(error: unknown): string {
 }
 
 /* c8 ignore start */
+async function startServing(args: string[]): Promise<CliResult> {
+	try {
+		parseArgs(args);
+	} catch (error) {
+		return { code: 1, stdout: "", stderr: formatError(error) };
+	}
+	await serveLiteral(process.stdin, process.stdout);
+	return { code: 0, stdout: "", stderr: "" };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-	const result = await runCli(process.argv.slice(2));
+	const args = process.argv.slice(2);
+	const result = args.includes("--serve")
+		? await startServing(args)
+		: await runCli(args);
 	if (result.stdout) {
 		process.stdout.write(
 			result.stdout.endsWith("\n") ? result.stdout : `${result.stdout}\n`,

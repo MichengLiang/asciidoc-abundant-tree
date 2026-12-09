@@ -1,6 +1,7 @@
 import type { AsciidoctorBlock } from "./asciidoctor-adapter";
 import { addTarget } from "./binding-merge";
 import type { SourceAwareLogicalDocument } from "./book-entry/line-origin-model";
+import { includeDirectivePattern } from "./book-entry/reader-directive-patterns";
 import {
 	originPointKey,
 	originPointsForSpan,
@@ -8,6 +9,7 @@ import {
 	recoverSourceAwareSourceLayer,
 	sourceAwareDocumentForLineTable,
 } from "./book-entry/source-aware-coordinate";
+import { stripSectionAnchor } from "./literal-reading";
 import type { MetadataSurface } from "./metadata-parser";
 import type {
 	AbundantNode,
@@ -18,6 +20,7 @@ import type {
 	DescriptionNode,
 	DescriptionTermNode,
 	HeadingInlineMetadataOccurrenceNode,
+	IncludeNode,
 	ListingNode,
 	ParagraphNode,
 	SectionNode,
@@ -66,6 +69,15 @@ type ProjectContext = {
 	sectionByBlock: WeakMap<AsciidoctorBlock, SectionNode>;
 	targets: TargetNode[];
 	sourceAwareDocument?: SourceAwareLogicalDocument;
+	literal?: LiteralProjection | undefined;
+};
+
+// literal mode（09 号书第 13 章）：字只取源文本、补丁记下的 metadata 原行与官方的原始标题，不取官方求过值的文字。
+export type LiteralProjection = {
+	// 名为 include 的块宏读成的块。
+	readonly includeBlocks: WeakSet<object>;
+	// 补丁记下 include 指令的行号。
+	readonly includeLines: ReadonlySet<number>;
 };
 
 type BuildResult = AbundantNode | AbundantNode[] | undefined;
@@ -81,6 +93,7 @@ export function projectOfficialDocument(options: {
 	intervalByBlock: WeakMap<AsciidoctorBlock, SourceInterval>;
 	projectableBlocks?: WeakSet<AsciidoctorBlock> | undefined;
 	sectionByBlock: WeakMap<AsciidoctorBlock, SectionNode>;
+	literal?: LiteralProjection | undefined;
 }): {
 	children: AbundantNode[];
 	targets: TargetNode[];
@@ -108,6 +121,7 @@ export function projectOfficialDocument(options: {
 		sectionByBlock: options.sectionByBlock,
 		targets,
 		sourceAwareDocument,
+		literal: options.literal,
 	}) as ProjectContext;
 
 	return {
@@ -143,6 +157,9 @@ function buildNode(
 	if (blockContext === "section" && officialLine !== undefined) {
 		return buildSection(block, context);
 	}
+	if (context.literal?.includeBlocks.has(block) && officialLine !== undefined) {
+		return buildInclude(block, officialLine, context, interval);
+	}
 	if (blockContext === "paragraph" && officialLine !== undefined) {
 		return buildParagraph(block, officialLine, context, interval);
 	}
@@ -166,6 +183,14 @@ function buildNode(
 	if (officialLine !== undefined) {
 		registerOfficialBlockTarget(context, block, {
 			targetType: "block",
+			...(context.literal && blockContext === "floating_title"
+				? {
+						title:
+							block.rawTitle === undefined || block.rawTitle === null
+								? undefined
+								: stripSectionAnchor(block.rawTitle),
+					}
+				: {}),
 			// discrete 标题没写 ID 时，官方按标题生成一个，与 section 相同。
 			idOrigin: block.idGenerated ? "asciidoctor-generated" : "source",
 			sourceSpan:
@@ -243,9 +268,11 @@ function buildDescriptionList(
 		kind: "descriptionList",
 		ids,
 		title:
-			metadata.find((surface) => surface.title)?.title ?? block.getTitle?.(),
+			metadata.find((surface) => surface.title)?.title ??
+			officialTitle(context, block),
 		style:
-			metadata.find((surface) => surface.style)?.style ?? block.getStyle?.(),
+			metadata.find((surface) => surface.style)?.style ??
+			(context.literal ? undefined : block.getStyle?.()),
 		delimiter: descriptionListDelimiterMatch(context.lineTable, startLine)?.raw,
 		metadata: metadata.map((surface) => surface.node),
 		metadataSpan: interval?.metadataSpan,
@@ -347,7 +374,7 @@ function buildDescriptionTerm(
 		: [];
 	return definedObject({
 		kind: "descriptionTerm",
-		text: normalizedListItemText(block),
+		text: context.literal ? (source?.raw ?? "") : normalizedListItemText(block),
 		line,
 		sourceSpan: sourceSpan ?? source?.sourceSpan,
 		source,
@@ -415,7 +442,9 @@ function buildDescription(
 	].sort(compareAbundantNodesBySource);
 	return definedObject({
 		kind: "description",
-		text: normalizedListItemText(block) || undefined,
+		text: context.literal
+			? source?.raw || undefined
+			: normalizedListItemText(block) || undefined,
 		line,
 		sourceSpan: sourceSpan ?? source?.sourceSpan,
 		source,
@@ -425,6 +454,62 @@ function buildDescription(
 		}) as AsciidoctorLayer,
 		children,
 	}) as DescriptionNode;
+}
+
+// 官方的块标题经过替换；literal mode 只取 metadata 里写下的块标题。
+function officialTitle(
+	context: ProjectContext,
+	block: AsciidoctorBlock,
+): string | undefined {
+	return context.literal ? undefined : (block.getTitle?.() ?? undefined);
+}
+
+// 名为 include 的块宏读成的块。补丁记下了这一行的 include 时是 include 节点；转义的 `\include::` 与目标为空的
+// `include::[]` 不是指令，官方照普通文字读，块宏却也认得它们，这里还原成一行段落。
+function buildInclude(
+	block: AsciidoctorBlock,
+	line: number,
+	context: ProjectContext,
+	interval: SourceInterval | undefined,
+): IncludeNode | ParagraphNode {
+	const raw = lineText(context.lineTable, line);
+	const match = includeDirectivePattern.exec(raw);
+	const span = interval?.span ?? { startLine: line, endLine: line };
+	const source = blockSourceLayer(context, interval, span, "include block");
+	const asciidoctor = definedObject({
+		context: block.getContext?.(),
+		nodeName: block.getNodeName?.(),
+	}) as AsciidoctorLayer;
+	if (
+		!match?.groups ||
+		match.groups.escape === "\\" ||
+		!context.literal?.includeLines.has(line)
+	) {
+		return {
+			kind: "paragraph",
+			text: raw,
+			...(source ? { source } : {}),
+			asciidoctor,
+		};
+	}
+	const metadata = interval?.metadata ?? [];
+	registerOfficialBlockTarget(context, block, {
+		targetType: "block",
+		sourceSpan: source?.sourceSpan,
+		source,
+		asciidoctor,
+	});
+	return definedObject({
+		kind: "include",
+		line,
+		raw,
+		target: match.groups.target ?? "",
+		attrlist: match.groups.attrlist ?? "",
+		metadata: metadata.map((surface) => surface.node),
+		span: source?.span,
+		source,
+		asciidoctor,
+	}) as IncludeNode;
 }
 
 function toNodes(result: BuildResult): AbundantNode[] {
@@ -664,7 +749,9 @@ function buildParagraph(
 
 	registerOfficialBlockTarget(context, block, {
 		targetType: "block",
-		title: block.getTitle?.() ?? undefined,
+		title: context.literal
+			? interval?.metadata.find((surface) => surface.title)?.title
+			: (block.getTitle?.() ?? undefined),
 		sourceSpan,
 		source,
 		asciidoctor,
@@ -691,13 +778,15 @@ function buildListing(
 		kind: "listing",
 		ids,
 		title:
-			metadata.find((surface) => surface.title)?.title ?? block.getTitle?.(),
+			metadata.find((surface) => surface.title)?.title ??
+			officialTitle(context, block),
 		style:
-			metadata.find((surface) => surface.style)?.style ?? block.getStyle?.(),
+			metadata.find((surface) => surface.style)?.style ??
+			(context.literal ? undefined : block.getStyle?.()),
 		language: listingLanguage(block, metadata),
 		metadata: metadata.map((surface) => surface.node),
 		content:
-			block.getSource?.() ??
+			(context.literal ? undefined : block.getSource?.()) ??
 			(contentSpan
 				? sourceLines(
 						context.lineTable,
@@ -790,9 +879,11 @@ function buildTable(
 		kind: "table",
 		ids,
 		title:
-			metadata.find((surface) => surface.title)?.title ?? block.getTitle?.(),
+			metadata.find((surface) => surface.title)?.title ??
+			officialTitle(context, block),
 		metadata: metadata.map((surface) => surface.node),
-		rows: rowsFromTable(block.rows),
+		// literal mode 不交单元格的文字：官方的单元格文字经过替换。
+		rows: context.literal ? undefined : rowsFromTable(block.rows),
 		span: source?.span,
 		source,
 		asciidoctor: definedObject({
@@ -854,7 +945,7 @@ function registerOfficialBlockTarget(
 			kind: "target",
 			id,
 			targetType: options.targetType,
-			title: options.title ?? block.getTitle?.(),
+			title: options.title ?? officialTitle(context, block),
 			idOrigin:
 				options.idOrigin ??
 				(options.targetType === "section" ? "asciidoctor-generated" : "source"),

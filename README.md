@@ -149,7 +149,7 @@ Release validation covers the RDF projection with semantic graph comparison, Tur
 This package is intentionally narrow.
 
 - By default it reads one source file at a time.
-- It expands a supported full-file include graph only when `mode: "book-entry"` or `--mode book-entry` is explicitly selected.
+- It expands a supported full-file include graph only when `mode: "book-entry"` or `--mode book-entry` is explicitly selected; `mode: "literal"` never expands includes.
 - It does not validate interdocument xref targets by opening other files.
 - It does not expose a complete inline CST.
 - It does not lint prose style.
@@ -245,6 +245,14 @@ When `--document-root` is omitted in book-entry mode, the CLI uses the current w
 
 The demo book keeps the entry file, included chapters, and an assets directory under one sample tree. Its JSON, pretty tree, and RDF 1.2 outputs expose origin `relativePath` values such as `chapters/01-overview.adoc` and `chapters/02-operations.adoc` instead of treating the entry file as the source for every node. Its `--format adoc` output is the same include-expanded logical source used by the parser.
 
+Literal mode reads one file as written, for tools that model a file's own text: `include` lines are not expanded but become `include` nodes (carrying the block attributes written above them), both branches of `ifdef`/`ifndef` are read, `:leveloffset:` has no effect, and titles, attrlist values, xref targets and include targets keep their attribute references unexpanded. Every preprocessor directive is listed in the document's `directives`. Structure still comes from Asciidoctor, running on the bundled core with its `literal` switch on. To read many files in one process:
+
+```bash
+asciidoc-abundant-tree --serve --mode literal
+```
+
+Each stdin line is a request `{"path": "...", "text": "..."}`; each answer is one stdout line `{"path": "...", "document": ...}` or `{"path": "...", "error": "..."}`. The process exits when stdin ends and writes nothing to stderr; Asciidoctor's log is in the document's `toolDiagnostics`. Specified in book 09, chapter 13.
+
 The CLI exposes only `rdf12` and `rdf12-json-ld` for RDF output. It does not accept `rdf`, `ttl`, or `turtle` as public format aliases.
 
 ## Library API
@@ -265,6 +273,12 @@ const book = await parseAbundantTree({
 	sourcePath: "samples/book-entry-demo/book.adoc",
 	mode: "book-entry",
 	documentRoot: "samples/book-entry-demo",
+});
+
+const literal = await parseAbundantTree({
+	sourcePath: "docs/index.adoc",
+	sourceText: "= Title\n\ninclude::chapter.adoc[]\n",
+	mode: "literal",
 });
 
 const prettyText = formatAbundantTree(document);

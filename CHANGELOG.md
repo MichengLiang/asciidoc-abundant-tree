@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
+## Unreleased
+
+### Added
+
+- Literal mode: `parseAbundantTree({ sourcePath, sourceText, mode: "literal" })` and `--mode literal` read one file as written. Includes are not expanded: an include line in the body becomes an `include` node (`line`, `raw`, `target`, `attrlist`, and the `metadata` written above it); conditional directives are recorded and both branches are read; `:leveloffset:` is recorded and has no effect; titles are the official raw titles, a section's `ids` are every ID the author wrote (above the title and at its end), attrlists also give `style` and `options` without substituting attributes, description lists stay in the section's children instead of becoming `descriptionMetadata`, and every directive is listed in the document's `directives`. Values Asciidoctor evaluated (converted titles, substituted attribute values, generated IDs, xref `refid`/`href`) are not handed out. Asciidoctor's log goes to `toolDiagnostics`. The bundled core patch gains a `literal` load option (off by default; with it off, 21 books still convert to HTML byte-identical to the official core). Specified in book 09, chapter 13.
+- `asciidoc-abundant-tree --serve --mode literal` reads one `{"path", "text"}` request per stdin line and answers each with one stdout line `{"path", "document"}` or `{"path", "error"}`, so a batch of files pays Node's start-up once.
+
 ## 0.9.0 - 2026-12-07
 
 ### Changed (breaking)

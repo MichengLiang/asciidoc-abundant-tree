@@ -10,10 +10,12 @@ single-file mode 交出的是 Asciidoctor 求值以后的结构：预处理在�
 
 出处补丁给 `load` 加一个选项 `literal`，默认关。打开时，`PreprocessorReader` 读行的那一处（`#processLineSync`）这样处理未转义的指令：
 
-* 条件指令（`ifdef`、`ifndef`、`ifeval`、`endif`）：记下行号与原文，从行流里拿走，不求值，不进入跳过的状态；两支的内容照常交给解析器。条件成立时 Asciidoctor 自己也这样拿走指令行。
-* `include`：记下行号与原文，原样留在行流里，不展开。
+* 条件指令（`ifdef`、`ifndef`、`ifeval`、`endif`）：记下行号与原文，从行流里拿走，不求值，不进入跳过的状态；两支的内容照常交给解析器。条件成立时 Asciidoctor 自己也这样拿走指令行。单行的写法（`ifdef::x[文字]`）照条件成立时的读法：这一行换成方括号里的文字。
+* `include`：记下行号与原文，原样留在行流里，不展开。文档头里的除外（下一节）。
 
 转义的指令、注释块里的行照官方的读法。`:leveloffset:` 属性条目记下，不生效：它唯一的用处是夹在 `include` 前后，`include` 不展开，它也就不该改这个文件里的层级。
+
+记录挂在 document 上（`literalDirectives`：每条 `{ line, kind, text }`，`kind` 是指令名或 `leveloffset`）。同一行可能被读取器读到两次（`save` 与恢复），同一行同一种只记一次。
 
 开关关着时读法不变，补丁只记录（第 11 章「带出处的 core」），官方 core 与补丁版 core 转出的 HTML 逐字节相同照旧成立。
 
@@ -21,7 +23,11 @@ single-file mode 交出的是 Asciidoctor 求值以后的结构：预处理在�
 
 === 文件包含读成一个块
 
-literal mode 登记一个名为 `include` 的块宏：留在行流里的 `include` 行由它读成一个块，上方的块属性（`[preface]`、`[partintro]`、`[#id]`）挂在这个块上。只把指令行拿走，上方的块属性就没了归属，一层层叠到下一个块上：一本书的 `book.adoc` 里，前置部分各自的 `[preface]` 会全部落在第一个部标题上。listing、表格单元格里的 `include` 是原样的字，只有指令的记录，没有块，也就没有上方的属性。文档头里的 `include` 让文档头结束，结构不受影响，不另处理。
+literal mode 登记一个名为 `include` 的块宏：留在行流里的 `include` 行由它读成一个块，上方的块属性（`[preface]`、`[partintro]`、`[#id]`）挂在这个块上。只把指令行拿走，上方的块属性就没了归属，一层层叠到下一个块上：一本书的 `book.adoc` 里，前置部分各自的 `[preface]` 会全部落在第一个部标题上。listing、表格单元格里的 `include` 是原样的字，只有指令的记录，没有块，也就没有上方的属性。
+
+文档头里的 `include`（标题之后、作者行、修订行与属性条目之间）记下、拿走，不留在行流里。官方在那里把它换成被引入的行，文档头接着读；留下它，紧跟标题的那一行会被官方读成作者行（实测：作者成了 `include::head.adoc[]`），夹在属性条目之间的会让文档头提前结束，后面的属性条目成了下一个块的 metadata。文档头里的 `include` 通常引入一组属性条目，拿走它，文档头的结构就与官方展开以后相同。补丁在官方读文档头的那一段（`parseHeaderMetadata` 前后）打开这一处理；判断文档标题时官方往下多看了一行（`peekLines(2)`），那一行若是 `include`，在这时补着拿走。
+
+块宏的写法比 `include` 指令宽：转义的 `\include::x[]` 与目标为空的 `include::[]` 官方不当作指令，块宏也认得它们。这样的块没有指令的记录，aat 把它还原成一行段落，字是源文的那一行。
 
 === 交出什么
 
@@ -31,12 +37,19 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 * 文档标题带 `line` 与 `metadata`：官方读文档头之前确认读掉的 metadata 行。
 * 节的 `ids` 是作者写下的全部 ID：标题上方的与标题末尾的 `[[id]]` 都在；官方生成的照旧标 `idOrigin`。
 * metadata 的 attrlist 除 `ids`、`roles`、`attributes` 外，另交 `style`（第一个位置属性按简写拆出的 style）与 `options`；值照写下的字，拆的时候不替换属性。
-* `include` 节点：`kind` 是 `include`，带行号、指令原行、写下的目标、方括号里的原文与上方的 metadata（listing 里的没有块，只在 `directives` 里）。
-* 文档上的 `directives`：每一条预处理指令的行号、种类与原文，按行号排。
+* `include` 节点：`kind` 是 `include`，带行号（`line`）、指令原行（`raw`）、写下的目标（`target`）、方括号里的原文（`attrlist`）与上方的 metadata（`metadata`，范围在 `span`）；listing 里的没有块，只在 `directives` 里。
+* 文档上的 `directives`：每一条预处理指令的行号（`line`）、种类（`name`：`ifdef`、`ifndef`、`ifeval`、`endif`、`include`）与原文（`raw`），按行号排；没有生效的 `:leveloffset:` 条目也在这里，`name` 是 `leveloffset`。
 * 描述列表留在节的子块里，不摘成 `descriptionMetadata`：“标题下第一个描述列表是字段”是读者的约定，由读者照它自己的规则读。条目的术语（原文与坐标）、说明的文字坐标与挂上来的块都在。
 * 交叉引用与锚点照第 8 章：扫描器给位置，官方确认，`raw` 与目标照写下的字。
 
-交出的字只取自三处：补丁记下的 metadata 原行、官方的原始标题、源文本里的一截。官方求过值的字段（转换过的标题、替换过的属性值、生成的 ID、`refid`）不当作写下的字交出。
+交出的字只取自三处：补丁记下的 metadata 原行、官方的原始标题、源文本里的一截。官方求过值的字段（转换过的标题、替换过的属性值、生成的 ID、`refid`）不当作写下的字交出。由此：
+
+* 官方层（`asciidoctor`）只留 `context` 与 `nodeName`：`reftext`、`resolvedId`、`href`、`refid`、`path`、`fragment` 都是求过值的字。
+* 节没有写下 ID 时 `ids` 为空，`idOrigin` 照旧标着 `asciidoctor-generated`；生成的 ID 由标题替换而来，不交出。目标目录只留 ID 是作者写下的那些（metadata 里的、标题末尾的、行内锚点的）：生成的与属性替换过的不留。`containingSectionId` 跟着节的 `ids` 走。
+* 节的 metadata 里写了 ID、标题末尾又写了 `[[b]]` 时，官方不把 `[[b]]` 摘下，它留在标题里成为行内锚点（`parser.js` `parseSectionTitle` 只在节没有 ID 时摘）。literal mode 的标题照样不算它，`b` 是节的 ID；它仍是一个行内锚点的出现处与目标，照官方的读法。
+* attrlist 里官方把 `opts=`、`options=` 读成 `名字-option`，那不是作者写下的名字：它们与 `%名字` 一起交在 `options`，不在 `attributes`。命名的 `id=`、`role=` 也进 `ids`、`roles`。
+* 文件里没有文档标题行时（标题来自 `doctitle` 属性或别处）不交 `title`。listing 的内容取源文本的内容行；块标题只取 metadata 里写下的 `.标题`；描述列表的术语与说明的 `text` 是源文本里那一截；表格不交 `rows`（单元格的文字经过替换）。
+* Asciidoctor 的日志进 `toolDiagnostics`，`code` 是 `asciidoctor.log`，`level` 按日志的级别，有行号时带 `source`。
 
 === 连读
 

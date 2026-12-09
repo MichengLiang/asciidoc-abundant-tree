@@ -1,5 +1,6 @@
 import {
 	type AbstractBlock,
+	type BlockMacroProcessorDslInterface,
 	type Document,
 	Extensions,
 	getVersion,
@@ -7,6 +8,7 @@ import {
 	type Inline,
 	type InlineMacroProcessorDslInterface,
 	load,
+	MemoryLogger,
 	type Registry,
 } from "@asciidoctor/core";
 import { type DefaultTreeAdapterMap, parseFragment } from "parse5";
@@ -298,6 +300,99 @@ export function createAsciidoctorAdapter(
 		probeAnchors,
 		expandAttributes,
 		readAttributeList,
+	};
+}
+
+// 照字面读一个文件（09 号书第 13 章）：出处补丁的 literal 开关打开时，条件指令记下、拿走、不求值，include 记下、
+// 原样留在行流里，:leveloffset: 记下、不生效。
+export type LiteralLoad = {
+	readonly document: AsciidoctorBlock;
+	// 名为 include 的块宏把留在行流里的 include 行读成的块。
+	readonly includeBlocks: WeakSet<object>;
+	// 补丁记下的指令：行号、种类与原行。
+	readonly directives: readonly LiteralDirective[];
+	// 到此刻为止官方记下的日志：加载以后探测时的替换也会记。
+	logMessages(): OfficialLogMessage[];
+};
+
+export type LiteralDirective = {
+	readonly line: number;
+	readonly kind: string;
+	readonly text: string;
+};
+
+export type OfficialLogMessage = {
+	readonly severity: string;
+	readonly text: string;
+	readonly line?: number;
+};
+
+// 名为 include 的块宏建出的块。块对象各不相同，一个表记全部的读；区间解析器据它把这种 pass 块当作一行的块宏，
+// 不去找 ++++ 分隔符。
+const literalIncludeBlocks = new WeakSet<object>();
+
+export function isLiteralIncludeBlock(block: object): boolean {
+	return literalIncludeBlocks.has(block);
+}
+
+export async function loadLiteralSource(
+	sourceText: string,
+	sourcePath: string,
+): Promise<LiteralLoad> {
+	const includeBlocks = literalIncludeBlocks;
+	const registry = createExtensionRegistry();
+	// 上方的块属性（[preface]、[#id]）随官方读块宏的读法挂到这个块上；只把指令行拿走，它们就叠到下一个块上。
+	// 块用 pass：没有内容，转换时官方认得它。
+	registry.blockMacro(
+		"include",
+		function (this: BlockMacroProcessorDslInterface) {
+			this.process(
+				(
+					parent: AbstractBlock,
+					_target: string,
+					attributes: Record<string, unknown>,
+				) => {
+					const block = this.createBlock(
+						parent as Parameters<typeof this.createBlock>[0],
+						"pass",
+						"",
+						attributes,
+					);
+					includeBlocks.add(block);
+					return block;
+				},
+			);
+		},
+	);
+	const probing = xrefProbeLoadOptions();
+	// Asciidoctor 的日志留在这次读里，交给 toolDiagnostics；不写 stderr。
+	const logger = MemoryLogger.create();
+	const document = (await load(sourceText, {
+		safe: "secure",
+		sourcemap: true,
+		to_file: false,
+		literal: true,
+		extension_registry: registry,
+		converter: probing.converter,
+		logger,
+		attributes: { docname: docnameOf(sourcePath) },
+	})) as unknown as AsciidoctorBlock & {
+		literalDirectives?: LiteralDirective[];
+	};
+	probing.register(document);
+	return {
+		document,
+		includeBlocks,
+		directives: [...(document.literalDirectives ?? [])],
+		logMessages: () =>
+			logger.getMessages().map((message) => {
+				const line = message.getSourceLocation?.()?.getLineNumber?.();
+				return {
+					severity: message.getSeverity(),
+					text: message.getText(),
+					...(typeof line === "number" ? { line } : {}),
+				};
+			}),
 	};
 }
 

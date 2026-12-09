@@ -1,3 +1,4 @@
+import { isLiteralIncludeBlock } from "./asciidoctor-adapter";
 import {
 	type AttributeListReadings,
 	type MetadataSurface,
@@ -66,7 +67,9 @@ export function resolveSourceInterval(
 	const metadata = metadataForSurface(surface, lineTable, attributeLists);
 	const startLine = metadata.at(0)?.line ?? blockStartLine;
 	const diagnostics: ToolDiagnostic[] = [];
-	const delimitedContext = isDelimitedContext(surface.context);
+	const delimitedContext =
+		isDelimitedContext(surface.context) &&
+		!isLiteralIncludeBlock(surface.block);
 	const description = isDescription(surface)
 		? descriptionTextOf(surface, lineTable)
 		: undefined;
