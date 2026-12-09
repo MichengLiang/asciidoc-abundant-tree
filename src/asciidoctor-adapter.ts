@@ -307,8 +307,6 @@ export function createAsciidoctorAdapter(
 // 原样留在行流里，:leveloffset: 记下、不生效。
 export type LiteralLoad = {
 	readonly document: AsciidoctorBlock;
-	// 名为 include 的块宏把留在行流里的 include 行读成的块。
-	readonly includeBlocks: WeakSet<object>;
 	// 补丁记下的指令：行号、种类与原行。
 	readonly directives: readonly LiteralDirective[];
 	// 到此刻为止官方记下的日志：加载以后探测时的替换也会记。
@@ -327,8 +325,8 @@ export type OfficialLogMessage = {
 	readonly line?: number;
 };
 
-// 名为 include 的块宏建出的块。块对象各不相同，一个表记全部的读；区间解析器据它把这种 pass 块当作一行的块宏，
-// 不去找 ++++ 分隔符。
+// 名为 include 的块宏把留在行流里的 include 行读成的块。块对象各不相同，一个表记全部的读；区间解析器据它把这种 pass
+// 块当作一行的块宏，不去找 ++++ 分隔符，投影器据它建 include 节点。
 const literalIncludeBlocks = new WeakSet<object>();
 
 export function isLiteralIncludeBlock(block: object): boolean {
@@ -339,7 +337,6 @@ export async function loadLiteralSource(
 	sourceText: string,
 	sourcePath: string,
 ): Promise<LiteralLoad> {
-	const includeBlocks = literalIncludeBlocks;
 	const registry = createExtensionRegistry();
 	// 上方的块属性（[preface]、[#id]）随官方读块宏的读法挂到这个块上；只把指令行拿走，它们就叠到下一个块上。
 	// 块用 pass：没有内容，转换时官方认得它。
@@ -358,7 +355,7 @@ export async function loadLiteralSource(
 						"",
 						attributes,
 					);
-					includeBlocks.add(block);
+					literalIncludeBlocks.add(block);
 					return block;
 				},
 			);
@@ -382,7 +379,6 @@ export async function loadLiteralSource(
 	probing.register(document);
 	return {
 		document,
-		includeBlocks,
 		directives: [...(document.literalDirectives ?? [])],
 		logMessages: () =>
 			logger.getMessages().map((message) => {

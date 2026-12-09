@@ -22,6 +22,14 @@ const blockAnchorPattern = /^\[\[([^,\]]+)(?:,([^\]]+))?\]\]$/;
 const titlePattern = /^\.(.+)$/;
 const attrListPattern = /^\[([^\]]+)\]$/;
 
+// 官方认下的 ID：块与节只有一个 ID，官方按行读 metadata，后写的盖掉先写的：上方两行 `[[a]]` 与 `[#c]`，只有 c 是，
+// a 不是任何东西的 ID，网页上也没有它（09 号书第 8 章 Metadata Attachment）。
+export function writtenId(
+	idsByLine: readonly (readonly string[] | undefined)[],
+): string | undefined {
+	return idsByLine.flatMap((ids) => ids ?? []).at(-1);
+}
+
 // 一次解析里，官方对每一个 attrlist 的读法，按方括号里的文字查（09 号书第 8 章 Metadata Attachment）。官方的
 // parseAttributes 是异步的，元数据扫描却在同步的源区间推导里，所以解析开始时先读好（readAttributeLists），随这次解析
 // 往下传。不带 block、不做替换时，官方的结果只取决于这段文字，按文字查即可。

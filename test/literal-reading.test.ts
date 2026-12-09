@@ -1,10 +1,12 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { runCli, serveLiteral } from "../src/cli";
+import { runCli, runServing, serveLiteral } from "../src/cli";
+import { rdf12 } from "../src/index";
 import type {
 	AbundantDocument,
 	AbundantNode,
 	IncludeNode,
+	ListingNode,
 	SectionNode,
 	SourceSpan,
 } from "../src/model";
@@ -139,6 +141,73 @@ describe("literal mode: include", () => {
 			text: "\\include::esc.adoc[]",
 		});
 	});
+
+	it("takes an include before the document title out, as Asciidoctor replaces it there", async () => {
+		const document = await read(
+			["include::attrs.adoc[]", "= 书", "", "== 节"].join("\n"),
+		);
+
+		// 留在行流里，官方判断文档标题时看到的第一行是 include，`= 书` 就成了零级节。
+		expect(document.title).toMatchObject({ text: "书", line: 2 });
+		expect(sections(document).map((section) => section.level)).toEqual([1]);
+		expect(collect(document.children, "include")).toEqual([]);
+		expect(
+			document.directives?.map((directive) => [directive.name, directive.line]),
+		).toEqual([["include", 1]]);
+		expect(document.toolDiagnostics).toEqual([]);
+	});
+
+	it("keeps the includes of a file without a document title as blocks", async () => {
+		const document = await read(
+			["[preface]", "include::a.adoc[]", "", "include::b.adoc[]"].join("\n"),
+		);
+
+		expect(document.title).toBeUndefined();
+		expect(
+			(collect(document.children, "include") as IncludeNode[]).map((node) => [
+				node.target,
+				node.metadata?.map((item) => item.raw),
+			]),
+		).toEqual([
+			["a.adoc", ["[preface]"]],
+			["b.adoc", []],
+		]);
+	});
+
+	it("reads the include in a one-line conditional directive as an include node", async () => {
+		const document = await read(
+			["= 书", "", "ifdef::x[include::y.adoc[lines=2]]"].join("\n"),
+		);
+
+		// 补丁照条件成立时的读法把这一行换成方括号里的 include；目标、参数与坐标取补丁记下的那一截。
+		expect(collect(document.children, "include")).toEqual([
+			expect.objectContaining({
+				line: 3,
+				raw: "include::y.adoc[lines=2]",
+				target: "y.adoc",
+				attrlist: "lines=2",
+				attributes: { lines: "2" },
+			}),
+		]);
+		expect(
+			document.directives?.map((directive) => [
+				directive.name,
+				directive.raw,
+				directive.sourceSpan,
+			]),
+		).toEqual([
+			[
+				"ifdef",
+				"ifdef::x[include::y.adoc[lines=2]]",
+				{ start: { line: 3, column: 1 }, end: { line: 3, column: 35 } },
+			],
+			[
+				"include",
+				"include::y.adoc[lines=2]",
+				{ start: { line: 3, column: 10 }, end: { line: 3, column: 34 } },
+			],
+		]);
+	});
 });
 
 describe("literal mode: include parameters", () => {
@@ -261,12 +330,17 @@ describe("literal mode: conditionals and leveloffset", () => {
 				"endif::[]",
 				"",
 				"ifdef::nowhere[单行的文字]",
+				"",
+				'ifeval::["{x}" == "1"]',
+				"== 丙支",
+				"endif::[]",
 			].join("\n"),
 		);
 
 		expect(sections(document).map((section) => section.title)).toEqual([
 			"甲支",
 			"乙支",
+			"丙支",
 		]);
 		expect(
 			document.directives?.map((directive) => [directive.name, directive.line]),
@@ -276,9 +350,16 @@ describe("literal mode: conditionals and leveloffset", () => {
 			["ifndef", 6],
 			["endif", 8],
 			["ifdef", 10],
+			["ifeval", 12],
+			["endif", 14],
 		]);
-		// 单行的条件指令照条件成立时的读法：这一行读成方括号里的文字。
-		expect(collect(document.children, "paragraph")).toHaveLength(1);
+		// 单行的条件指令照条件成立时的读法：这一行读成一个段落；段落的字照字面取源文里的这一行。
+		expect(
+			collect(document.children, "paragraph").map((node) => [
+				(node as { text?: string }).text,
+				node.source?.span,
+			]),
+		).toEqual([["ifdef::nowhere[单行的文字]", { startLine: 10, endLine: 10 }]]);
 	});
 
 	it("keeps the coordinates of the blocks right after a conditional directive", async () => {
@@ -362,7 +443,6 @@ describe("literal mode: written text", () => {
 		"[.r, key={x}]",
 		"== 标题 {x}",
 		"",
-		"[[{x}]]",
 		"见 xref:{book}#照字面读[] 与 <<{x}>> 与 xref:t[rel={x}]。",
 		"",
 		"[#id-{x}]",
@@ -467,6 +547,15 @@ describe("literal mode: written text", () => {
 				"",
 				"[#s1, id=s2]",
 				"== 丁",
+				"",
+				"== 戊 [[f]] ==",
+				"",
+				"[.a, role=b, opts=y]",
+				"[%x%y]",
+				"== 己",
+				"",
+				"[discrete]",
+				"=== 庚 [[g]] ===",
 			].join("\n"),
 		);
 
@@ -483,12 +572,48 @@ describe("literal mode: written text", () => {
 			["丙", ["e"], "source"],
 			// 官方先拆命名属性、再拆简写：#s1 盖掉 id=s2。
 			["丁", ["s1"], "source"],
+			// 对称写法：官方在去掉末尾等号的标题组上认锚点。
+			["戊", ["f"], "source"],
+			["己", [], "asciidoctor-generated"],
 		]);
 		expect(sections(document)[1]?.metadata?.[1]).toMatchObject({
 			ids: ["d"],
 			roles: ["r"],
 			options: ["open"],
 		});
+		// 官方的 role 是 `role= 的值 简写的值`；option 是 `名字-option` 键，命名的在前，已有的不挪位置。opts= 不在 attributes。
+		expect(
+			sections(document)[5]?.metadata?.map((item) => [
+				item.roles,
+				item.options,
+				item.attributes,
+			]),
+		).toEqual([
+			[["b", "a"], ["y"], { role: "b" }],
+			[[], ["x", "y"], {}],
+		]);
+		expect(collect(document.children, "discreteHeading")).toEqual([
+			expect.objectContaining({ title: "庚", ids: ["g"] }),
+		]);
+	});
+
+	it("takes a block's id the way Asciidoctor does: the last one written", async () => {
+		const source = ["= 书", "", "[[a]]", "[#c]", "----", "code", "----"].join(
+			"\n",
+		);
+		const listingIds = (document: AbundantDocument) =>
+			(collect(document.children, "listing") as ListingNode[]).map(
+				(node) => node.ids,
+			);
+
+		expect(listingIds(await read(source))).toEqual([["c"]]);
+		expect(
+			listingIds(
+				await parseAbundantTree({
+					sourcePath: writeFixture("block-ids.adoc", source),
+				}),
+			),
+		).toEqual([["c"]]);
 	});
 
 	it("leaves a description list under a heading among its children", async () => {
@@ -542,6 +667,10 @@ describe("literal mode: written text", () => {
 		expect(
 			document.title?.metadata?.map((item) => [item.raw, item.ids]),
 		).toEqual([["[#top]", ["top"]]]);
+		// 没有标题行时（标题来自 doctitle 属性）不交 title：那是求过值的字。
+		expect(
+			(await read([":doctitle: 外来", "", "== 节"].join("\n"))).title,
+		).toBeUndefined();
 	});
 
 	it("leaves Asciidoctor's log in toolDiagnostics", async () => {
@@ -740,6 +869,30 @@ describe("literal mode: serving", () => {
 		expect(
 			(await runCli(["--serve", "--mode", "literal", "a.adoc"])).code,
 		).toBe(1);
+	});
+
+	it("has no RDF 1.2 projection", async () => {
+		expect(
+			(await runCli(["a.adoc", "--mode", "literal", "--format", "rdf12"]))
+				.stderr,
+		).toMatch(/no RDF 1\.2 output/);
+		const document = await read("= 书\n");
+		expect(() => rdf12(document, { documentRoot: "." })).toThrow(
+			/literal-mode document/,
+		);
+	});
+
+	it("answers --help without waiting for stdin", async () => {
+		const input = new PassThrough();
+		const result = await runServing(
+			["--serve", "--mode", "literal", "--help"],
+			input,
+			new PassThrough(),
+		);
+
+		expect(result.code).toBe(0);
+		expect(result.stdout).toMatch(/--serve --mode literal/);
+		input.destroy();
 	});
 });
 

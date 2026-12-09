@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
+## Unreleased
+
+### Fixed
+
+- A block's `ids` hold only the ID Asciidoctor recognizes, the last one written in its metadata, in every mode: `[[a]]` then `[#c]` above a listing gives `c` only, as on the page, where `a` anchors nothing. Before, both were handed out and the RDF projection gave `a` an address label (book 09, chapter 8).
+- Literal mode: an include before the document title is recorded and taken out, as Asciidoctor replaces it there; `= Title` stays the document title instead of becoming a level-0 section. A file with no document title keeps its includes as blocks (the bundled core patch changes for this).
+- Literal mode: the include in a one-line conditional (`ifdef::x[include::y.adoc[]]`) is an `include` node; it used to fall back to a paragraph. Target and attributes come from the directive the patch recorded, not from the source line.
+- Literal mode: a trailing `[[id]]` in a symmetric title (`== Title [[id]] ==`) is the section's ID, read on the title as Asciidoctor does.
+- Literal mode: `roles` and `options` follow Asciidoctor's order: `role=` before the shorthand roles (`[.a, role=b]` gives `b`, `a`), `opts=` before the shorthand options.
+- `--serve --help` printed nothing and waited for stdin; it now prints the usage.
+- The browser entry exports the literal-mode types (`IncludeNode`, `DiscreteHeadingNode`, `DirectiveNode`, `IncludeAttributes`) that the `AbundantNode` union already uses.
+
+### Changed
+
+- A literal-mode document is not projected to RDF 1.2: `rdf12()` throws for it and `--mode literal` rejects `--format rdf12` and `rdf12-json-ld`. The projection rules of book 06 work on the evaluated document; written attribute references and missing generated IDs give meaningless labels.
+- In literal mode a directive's `sourceSpan` covers only its recorded text (a one-line conditional records the include inside it with its own columns), and an `include` node's `raw` is that recorded text instead of the whole source line.
+
+### Note on 0.9.1
+
+0.9.1 added `IncludeNode` and `DiscreteHeadingNode` to the `AbundantNode` union. TypeScript code with an exhaustive `switch` over `kind` needs the two new cases; single-file and book-entry documents never contain them.
+
 ## 0.9.1 - 2026-12-10
 
 ### Fixed
@@ -16,7 +37,7 @@ Projections of 19 real books in book-entry mode are identical to 0.9.0 triple fo
 
 ### Added
 
-- Literal mode: `parseAbundantTree({ sourcePath, sourceText, mode: "literal" })` and `--mode literal` read one file as written. Includes are not expanded: an include line in the body becomes an `include` node (`line`, `raw`, `target`, `attrlist`, and the `metadata` written above it); conditional directives are recorded and both branches are read; `:leveloffset:` is recorded and has no effect; titles are the official raw titles, a section's `ids` are every ID the author wrote (above the title and at its end), attrlists also give `style` and `options` without substituting attributes, description lists stay in the section's children instead of becoming `descriptionMetadata`, and every directive is listed in the document's `directives`. Values Asciidoctor evaluated (converted titles, substituted attribute values, generated IDs, xref `refid`/`href`) are not handed out. Asciidoctor's log goes to `toolDiagnostics`. The bundled core patch gains a `literal` load option (off by default; with it off, 21 books still convert to HTML byte-identical to the official core). Specified in book 09, chapter 13.
+- Literal mode: `parseAbundantTree({ sourcePath, sourceText, mode: "literal" })` and `--mode literal` read one file as written. Includes are not expanded: an include line in the body becomes an `include` node (`line`, `raw`, `target`, `attrlist`, and the `metadata` written above it); conditional directives are recorded and both branches are read; `:leveloffset:` is recorded and has no effect; titles are the official raw titles, a section's `ids` are the IDs Asciidoctor recognizes (see below), attrlists also give `style` and `options` without substituting attributes, description lists stay in the section's children instead of becoming `descriptionMetadata`, and every directive is listed in the document's `directives`. Values Asciidoctor evaluated (converted titles, substituted attribute values, generated IDs, xref `refid`/`href`) are not handed out. Asciidoctor's log goes to `toolDiagnostics`. The bundled core patch gains a `literal` load option (off by default; with it off, 21 books still convert to HTML byte-identical to the official core). Specified in book 09, chapter 13.
 - In literal mode every discrete heading (`[discrete]`, `[float]`) is a `discreteHeading` node in its block sequence (`title`, `line`, the author's `ids`, `metadata`, `span`), with or without an ID; and an `include` node, like every `include` entry in `directives`, carries `target` and `attributes`: the bracket text split by Asciidoctor's `parseAttributes` without substituting attributes (positional ones keyed `"1"`, `"2"`; `opts=` read as `<name>-option`, as Asciidoctor does).
 - In literal mode a section's, a discrete heading's and the document title's `ids` are the IDs Asciidoctor recognizes: the last ID written above the title (a later one overrides an earlier one, so `[[a]]` then `[#c]` gives only `c`), plus a trailing `[[id]]` on a section or discrete heading; the document title gets `ids` too. A description list item's `span` ends at the last line Asciidoctor read for it, including blocks attached to or nested in its description.
 - `asciidoc-abundant-tree --serve --mode literal` reads one `{"path", "text"}` request per stdin line and answers each with one stdout line `{"path", "document"}` or `{"path", "error"}`, so a batch of files pays Node's start-up once.

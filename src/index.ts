@@ -78,6 +78,13 @@ export function rdf12(
 	document: AbundantDocument,
 	options: Rdf12Options,
 ): Rdf12Result {
+	// 06 号书的投影规则建在求过值的文档上（展开的书、生成的 ID、替换过的标题）；照字面读出的文档留着写下的字，
+	// 投下去的地址与标签没有意义（09 号书第 13 章）。
+	if (document.mode === "literal") {
+		throw new Error(
+			"rdf12 projects a document as Asciidoctor evaluates it; a literal-mode document keeps the written text and is not projected.",
+		);
+	}
 	const normalizedOptions = normalizeRdf12Options(options);
 	const projection = projectAbundantDocumentToRdf12(
 		document,

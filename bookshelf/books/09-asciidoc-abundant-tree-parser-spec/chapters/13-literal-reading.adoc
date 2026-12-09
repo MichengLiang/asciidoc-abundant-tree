@@ -10,8 +10,8 @@ single-file mode 交出的是 Asciidoctor 求值以后的结构：预处理在�
 
 出处补丁给 `load` 加一个选项 `literal`，默认关。打开时，`PreprocessorReader` 读行的那一处（`#processLineSync`）这样处理未转义的指令：
 
-* 条件指令（`ifdef`、`ifndef`、`ifeval`、`endif`）：记下行号与原文，从行流里拿走，不求值，不进入跳过的状态；两支的内容照常交给解析器。条件成立时 Asciidoctor 自己也这样拿走指令行。单行的写法（`ifdef::x[文字]`）照条件成立时的读法：这一行换成方括号里的文字。
-* `include`：记下行号与原文，原样留在行流里，不展开。文档头里的除外（下一节）。
+* 条件指令（`ifdef`、`ifndef`、`ifeval`、`endif`）：记下行号与原文，从行流里拿走，不求值，不进入跳过的状态；两支的内容照常交给解析器。条件成立时 Asciidoctor 自己也这样拿走指令行。单行的写法（`ifdef::x[文字]`）照条件成立时的读法：这一行换成方括号里的文字；那段文字是 `include` 时，照下一条处理，记下的原文是方括号里的那一截。
+* `include`：记下行号与原文，原样留在行流里，不展开。文档头里与文档标题之前的除外（下一节）。
 
 转义的指令、注释块里的行照官方的读法。`:leveloffset:` 属性条目记下，不生效：它唯一的用处是夹在 `include` 前后，`include` 不展开，它也就不该改这个文件里的层级。
 
@@ -27,20 +27,22 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 
 文档头里的 `include`（标题之后、作者行、修订行与属性条目之间）记下、拿走，不留在行流里。官方在那里把它换成被引入的行，文档头接着读；留下它，紧跟标题的那一行会被官方读成作者行（实测：作者成了 `include::head.adoc[]`），夹在属性条目之间的会让文档头提前结束，后面的属性条目成了下一个块的 metadata。文档头里的 `include` 通常引入一组属性条目，拿走它，文档头的结构就与官方展开以后相同。补丁在官方读文档头的那一段（`parseHeaderMetadata` 前后）打开这一处理；判断文档标题时官方往下多看了一行（`peekLines(2)`），那一行若是 `include`，在这时补着拿走。
 
-块宏的写法比 `include` 指令宽：转义的 `\include::x[]` 与目标为空的 `include::[]` 官方不当作指令，块宏也认得它们。这样的块没有指令的记录，aat 把它还原成一行段落，字是源文的那一行。
+文档标题之前的 `include` 同样记下、拿走：官方把它换成被引入的行，`= 书` 照样是文档标题；留在行流里，官方判断文档标题时看到的第一行是 `include`，`= 书` 就成了零级节（实测：还报 “level 0 sections can only be used when doctype is book”）。补丁在读文档标题之前往下看：到文档标题为止，其间只隔着 `include`、空行、行注释、属性条目、块属性与条件指令时，才打开这一处理。后面没有文档标题的文件（整篇都是 `include` 的部文件），`include` 照旧留在行流里，各自读成块，上方的块属性也有归属。
+
+块宏的写法比 `include` 指令宽：转义的 `\include::x[]` 与目标为空的 `include::[]` 官方不当作指令，块宏也认得它们。这样的块没有指令的记录，aat 把它还原成一行段落，字是源文的那一行。有记录的块成为 `include` 节点，目标与参数取那条记录，不在源行上重新认：单行的条件指令里，源行本身不是 `include`。
 
 === 交出什么
 
-`parseAbundantTree({ sourcePath, sourceText, mode: "literal" })` 交出 `AbundantDocument`，模型与 single-file 相同；`sourceText` 给出时不读文件系统，`sourcePath` 只作文档名与相对路径的基准。与 single-file 不同的几处：
+`parseAbundantTree({ sourcePath, sourceText, mode: "literal" })` 交出 `AbundantDocument`，模型与 single-file 相同；`sourceText` 给出时不读文件系统，`sourcePath` 只作文档名，原样记在交出的 `sourcePath` 里：`include` 不展开，相对路径也就不解析。与 single-file 不同的几处：
 
 * 标题照写下的字：文档标题、节与 discrete 标题的 `title` 取官方的原始标题（不替换属性，末尾的锚点不算）。
 * 文档标题带 `line` 与 `metadata`：官方读文档头之前确认读掉的 metadata 行。
-* 节的 `ids` 只交 Asciidoctor 认下的、作者写下的 ID：官方的节 ID（metadata 里最后写下的那个），加上标题末尾的 `[[id]]`。官方读 metadata 时后写的 ID 盖掉先写的：上方两行 `[[a]]` 与 `[#c]`，只有 `c` 是，`a` 不是任何东西的 ID，网页上也没有它；同一行里简写的 `#id` 盖掉 `id=`。上方写了 `[#a]`、标题末尾又写 `[[b]]` 时两个都是：官方只在 metadata 里没有 ID 时把末尾的锚点摘下作节的 ID，有 ID 时它留在标题里成为行内锚点（`parser.js` `parseSectionTitle`）。官方生成的不交，照旧标 `idOrigin`。离散标题同一条规则。文档标题的 `ids` 照官方读文档头的规则：末尾的 `[[id]]` 官方总是摘下，metadata 里写了 ID 时文档的 ID 取后者，末尾那个就不是任何东西的 ID；没写时取末尾的（`parseDocumentHeader`）。
-* metadata 的 attrlist 除 `ids`、`roles`、`attributes` 外，另交 `style`（第一个位置属性按简写拆出的 style）与 `options`；值照写下的字，拆的时候不替换属性。
-* `include` 节点：`kind` 是 `include`，带行号（`line`）、指令原行（`raw`）、写下的目标（`target`）、方括号里的原文（`attrlist`）与它拆出的参数（`attributes`）、上方的 metadata（`metadata`，范围在 `span`）；listing、段落里的没有块，只在 `directives` 里。
+* 节的 `ids` 只交 Asciidoctor 认下的、作者写下的 ID：官方的节 ID（metadata 里最后写下的那个，第 8 章「Metadata Attachment」），加上标题末尾的 `[[id]]`。上方写了 `[#a]`、标题末尾又写 `[[b]]` 时两个都是：官方只在 metadata 里没有 ID 时把末尾的锚点摘下作节的 ID，有 ID 时它留在标题里成为行内锚点（`parser.js` `parseSectionTitle`）。末尾的锚点在标题组上认，不在整行上认：对称写法 `== 甲 [[b]] ==` 去掉末尾的等号以后，`[[b]]` 就在末尾。官方生成的不交，照旧标 `idOrigin`。离散标题同一条规则。文档标题的 `ids` 照官方读文档头的规则：末尾的 `[[id]]` 官方总是摘下，metadata 里写了 ID 时文档的 ID 取后者，末尾那个就不是任何东西的 ID；没写时取末尾的（`parseDocumentHeader`）。
+* metadata 的 attrlist 除 `ids`、`roles`、`attributes` 外，另交 `style`（第一个位置属性按简写拆出的 style）与 `options`；值照写下的字，拆的时候不替换属性。先后照官方（`parseStyleAttribute`）：官方的 role 是 `role=` 的值接上简写的值，所以 `[.a, role=b]` 的 `roles` 是 `b`、`a`；option 是官方另设的 `名字-option` 键，`opts=` 的在前，简写的接在后面，已有的不挪位置。
+* `include` 节点：`kind` 是 `include`，带行号（`line`）、指令原文（`raw`：补丁记下的那一截，单行的条件指令里是方括号里的 `include`）、写下的目标（`target`）、方括号里的原文（`attrlist`）与它拆出的参数（`attributes`）、上方的 metadata（`metadata`，范围在 `span`）；listing、段落里的没有块，只在 `directives` 里。
 * `include` 的参数照官方拆：方括号里的原文交给官方的 `parseAttributes`，不开替换（与块的 attrlist 同一个做法，第 8 章「Metadata Attachment」）。位置属性以 `"1"`、`"2"` 为键，留空的位置属性是 `null`；命名属性照官方给的名字，`opts=`、`options=` 官方读成 `名字-option`（`opts=optional` 是 `optional-option`，官方的 include 处理也按这个名字查），照样交出。读者不必另写一份 attrlist 的拆法。
 * 离散标题节点：每个 `floating_title`（`[discrete]`、`[float]`）交一个 `discreteHeading` 节点，留在它所在的块序列里，与别的块一样，不成容器。字段是 `title`（官方的原始标题，末尾的锚点不算）、`line`（标题行）、`ids`（同节的规则：官方认下的 metadata ID 加标题末尾的 `[[id]]`；官方生成的不放）、`metadata`（与节相同）、`span` 与 `source`（从 metadata 到标题行）。没写 ID 的也交：读者要登记离散标题的标题原文。带 ID 的照旧另登记为目标。
-* 文档上的 `directives`：每一条预处理指令的行号（`line`）、种类（`name`：`ifdef`、`ifndef`、`ifeval`、`endif`、`include`）与原文（`raw`），按行号排；`name` 为 `include` 的另带 `target` 与 `attributes`，与 `include` 节点相同。没有生效的 `:leveloffset:` 条目也在这里，`name` 是 `leveloffset`。
+* 文档上的 `directives`：每一条预处理指令的行号（`line`）、种类（`name`：`ifdef`、`ifndef`、`ifeval`、`endif`、`include`）、原文（`raw`）与坐标（`sourceSpan`，只盖原文那一截），按行号排；`name` 为 `include` 的另带 `target` 与 `attributes`，与 `include` 节点相同。单行的条件指令在同一行记两条：条件指令盖整行，方括号里的 `include` 只盖它自己。没有生效的 `:leveloffset:` 条目也在这里，`name` 是 `leveloffset`。
 * 描述列表留在节的子块里，不摘成 `descriptionMetadata`：“标题下第一个描述列表是字段”是读者的约定，由读者照它自己的规则读。条目的术语（原文与坐标）、说明的文字坐标与挂上来的块都在。条目的 `span` 到官方为这个条目读进的最后一行：说明的文字（`textSourceRange`）与挂上来、嵌在里面的块（`sourceRange`），取其中最后的一行。无序、有序列表不投影成节点，嵌在说明里的列表（`键:: 第一行` 下面的 `* 甲`、`* 乙`）只能从条目的 `span` 看出来：读者从说明的第一个字切到 `span` 末行的行尾，就是这个条目写下的全部。
 * 交叉引用与锚点照第 7、8 章：扫描器给位置，官方确认，`raw` 与目标照写下的字。哪些文字收下它们，按官方节点实际的替换列表：listing、literal 块用 `subs` 打开了 macros 时，块里的 xref 也收（第 7 章「Inline 扫描边界」）。列表项里的锚点照官方转换时的认法：`[bibliography]` 写在引入这个文件的地方时，这个文件自己读到的是普通列表，`[[[id]]]` 官方转换成 `[` 加锚点 `id` 加 `]`，它是一个行内锚点（第 8 章「Anchor Occurrence」）。
 
@@ -53,6 +55,8 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 * 文件里没有文档标题行时（标题来自 `doctitle` 属性或别处）不交 `title`。listing 的内容取源文本的内容行；块标题只取 metadata 里写下的 `.标题`；描述列表的术语与说明的 `text` 是源文本里那一截；表格不交 `rows`（单元格的文字经过替换）。
 * Asciidoctor 的日志进 `toolDiagnostics`，`code` 是 `asciidoctor.log`，`level` 按日志的级别，有行号时带 `source`。
 
+literal mode 的文档不投 RDF 1.2：06 号书的投影规则建在求过值的文档上（展开的书、生成的 ID、替换过的标题），照字面读出的文档留着写下的字，投下去的地址与标签没有意义。`rdf12()` 收到它就报错，命令行的 `--mode literal` 不收 `--format rdf12`、`rdf12-json-ld`。
+
 === 连读
 
 [source,bash]
@@ -60,10 +64,11 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 asciidoc-abundant-tree --serve --mode literal
 ----
 
-stdin 一行一个请求：`{"path": "...", "text": "..."}`；stdout 对每个请求交回一行：`{"path": "...", "document": ...}`，`document` 是 JSON 序列化的 `AbundantDocument`，读失败时是 `{"path": "...", "error": "..."}`。stdin 结束时进程退出。Asciidoctor 的日志进 `toolDiagnostics`，不写 stderr。一个进程读一批文件，Node 启动与导入只付一次：一次投影读几百个文件，按文件起进程要多付几十倍的时间。
+stdin 一行一个请求：`{"path": "...", "text": "..."}`；stdout 对每个请求交回一行：`{"path": "...", "document": ...}`，`document` 是 JSON 序列化的 `AbundantDocument`，读失败时是 `{"path": "...", "error": "..."}`。不是 JSON 对象的请求读不出 `path`，交回的 `path` 是 `null`；空行不是请求，跳过、不交回。stdin 结束时进程退出。带 `--help` 时只交回用法，不读 stdin。Asciidoctor 的日志进 `toolDiagnostics`，不写 stderr。一个进程读一批文件，Node 启动与导入只付一次：一次投影读几百个文件，按文件起进程要多付几十倍的时间。
 
 === 验收
 
 * 开关关：现有测试与 HTML 逐字节对照照旧通过。
-* 开关开，夹具至少有：`include` 写在文档头、正文、listing 与表格单元格里，正文里的带 `[preface]` 一类块属性；`ifdef`、`ifndef` 两支各写一个节；`:leveloffset: +1` 之后的标题；同一个文件定义 `:x: 甲`，再在标题、attrlist 的值、块锚点、xref 的目标与 `rel=`、`include` 的目标与参数里写 `{x}`：交出的结构里没有一处“甲”，每个写下的目标都等于源文本里那一截；`[#a]` 加标题末尾的 `[[b]]`，两个都是节的 ID；标题下的描述列表留在子块里。
-* 连读：两个请求交回两行，坏的请求交回 `error`，下一个照常读。
+* 开关开，夹具至少有：`include` 写在文档标题之前、文档头、正文、listing 与表格单元格里，正文里的带 `[preface]` 一类块属性；没有文档标题、整篇是 `include` 的文件；单行的条件指令里写 `include`；`ifdef`、`ifndef`、`ifeval` 各写一个节；`:leveloffset: +1` 之后的标题；同一个文件定义 `:x: 甲`，再在标题、attrlist 的值、块 ID（`[#id-{x}]`）、xref 的目标与 `rel=`、`include` 的目标与参数里写 `{x}`：交出的结构里没有一处“甲”，每个写下的目标都等于源文本里那一截（`[[{x}]]` 不是块锚点：块锚点的 ID 以字母、`_` 或 `:` 开头）；`[#a]` 加标题末尾的 `[[b]]`，两个都是节的 ID；对称写法的标题末尾的锚点；`[[a]]` 加 `[#c]` 的块只有 `c`；`[.a, role=b]` 与 `opts=`、`%` 的先后；`:doctitle:` 给的标题不交 `title`；标题下的描述列表留在子块里。
+* 连读：两个请求交回两行，坏的请求交回 `error`，下一个照常读；带 `--help` 时不等 stdin。
+* `rdf12()` 与 `--format rdf12` 拒收 literal mode 的文档。

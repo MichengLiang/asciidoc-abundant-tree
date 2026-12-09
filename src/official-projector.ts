@@ -1,7 +1,9 @@
-import type { AsciidoctorBlock } from "./asciidoctor-adapter";
+import {
+	type AsciidoctorBlock,
+	isLiteralIncludeBlock,
+} from "./asciidoctor-adapter";
 import { addTarget } from "./binding-merge";
 import type { SourceAwareLogicalDocument } from "./book-entry/line-origin-model";
-import { includeDirectivePattern } from "./book-entry/reader-directive-patterns";
 import {
 	originPointKey,
 	originPointsForSpan,
@@ -9,8 +11,8 @@ import {
 	recoverSourceAwareSourceLayer,
 	sourceAwareDocumentForLineTable,
 } from "./book-entry/source-aware-coordinate";
-import { stripSectionAnchor } from "./literal-reading";
-import type { MetadataSurface } from "./metadata-parser";
+import { type LiteralDirectives, stripSectionAnchor } from "./literal-reading";
+import { type MetadataSurface, writtenId } from "./metadata-parser";
 import type {
 	AbundantNode,
 	AnchorOccurrenceNode,
@@ -75,10 +77,7 @@ type ProjectContext = {
 
 // literal mode（09 号书第 13 章）：字只取源文本、补丁记下的 metadata 原行与官方的原始标题，不取官方求过值的文字。
 export type LiteralProjection = {
-	// 名为 include 的块宏读成的块。
-	readonly includeBlocks: WeakSet<object>;
-	// 补丁记下 include 指令的行号。
-	readonly includeLines: ReadonlySet<number>;
+	readonly includes: LiteralDirectives["includes"];
 };
 
 type BuildResult = AbundantNode | AbundantNode[] | undefined;
@@ -158,7 +157,11 @@ function buildNode(
 	if (blockContext === "section" && officialLine !== undefined) {
 		return buildSection(block, context);
 	}
-	if (context.literal?.includeBlocks.has(block) && officialLine !== undefined) {
+	if (
+		context.literal &&
+		isLiteralIncludeBlock(block) &&
+		officialLine !== undefined
+	) {
 		return buildInclude(block, officialLine, context, interval);
 	}
 	if (blockContext === "paragraph" && officialLine !== undefined) {
@@ -295,7 +298,7 @@ function buildDescriptionList(
 	const span = interval?.span ?? { startLine, endLine: startLine };
 	const contentSpan = interval?.contentSpan ?? span;
 	const source = blockSourceLayer(context, interval, span, "description list");
-	const ids = metadata.flatMap((surface) => surface.ids);
+	const ids = metadataIds(metadata);
 	const list: DescriptionListNode = definedObject({
 		kind: "descriptionList",
 		ids,
@@ -515,7 +518,8 @@ function officialTitle(
 	return context.literal ? undefined : (block.getTitle?.() ?? undefined);
 }
 
-// 名为 include 的块宏读成的块。补丁记下了这一行的 include 时是 include 节点；转义的 `\include::` 与目标为空的
+// 名为 include 的块宏读成的块。补丁记下了这一行的 include 时是 include 节点，目标与参数取那条记录：单行的条件指令
+// `ifdef::x[include::y.adoc[]]` 在源行上不是 include，补丁换成方括号里的文字以后才是。转义的 `\include::` 与目标为空的
 // `include::[]` 不是指令，官方照普通文字读，块宏却也认得它们，这里还原成一行段落。
 function buildInclude(
 	block: AsciidoctorBlock,
@@ -523,22 +527,17 @@ function buildInclude(
 	context: ProjectContext,
 	interval: SourceInterval | undefined,
 ): IncludeNode | ParagraphNode {
-	const raw = lineText(context.lineTable, line);
-	const match = includeDirectivePattern.exec(raw);
+	const include = context.literal?.includes.get(line);
 	const span = interval?.span ?? { startLine: line, endLine: line };
 	const source = blockSourceLayer(context, interval, span, "include block");
 	const asciidoctor = definedObject({
 		context: block.getContext?.(),
 		nodeName: block.getNodeName?.(),
 	}) as AsciidoctorLayer;
-	if (
-		!match?.groups ||
-		match.groups.escape === "\\" ||
-		!context.literal?.includeLines.has(line)
-	) {
+	if (!include) {
 		return {
 			kind: "paragraph",
-			text: raw,
+			text: lineText(context.lineTable, line),
 			...(source ? { source } : {}),
 			asciidoctor,
 		};
@@ -553,15 +552,21 @@ function buildInclude(
 	return definedObject({
 		kind: "include",
 		line,
-		raw,
-		target: match.groups.target ?? "",
-		attrlist: match.groups.attrlist ?? "",
-		attributes: {},
+		raw: include.node.raw,
+		target: include.node.target ?? "",
+		attrlist: include.attrlist,
+		attributes: { ...include.node.attributes },
 		metadata: metadata.map((surface) => surface.node),
 		span: source?.span,
 		source,
 		asciidoctor,
 	}) as IncludeNode;
+}
+
+// 块写在 metadata 里的 ID：官方认下的那一个（后写的盖掉先写的）。
+function metadataIds(metadata: readonly MetadataSurface[]): string[] {
+	const id = writtenId(metadata.map((surface) => surface.ids));
+	return id === undefined ? [] : [id];
 }
 
 function toNodes(result: BuildResult): AbundantNode[] {
@@ -825,7 +830,7 @@ function buildListing(
 	};
 	const contentSpan = interval?.contentSpan;
 	const source = blockSourceLayer(context, interval, span, "listing block");
-	const ids = metadata.flatMap((surface) => surface.ids);
+	const ids = metadataIds(metadata);
 	const listing = definedObject({
 		kind: "listing",
 		ids,
@@ -910,7 +915,7 @@ function buildTable(
 		endLine: delimiterLine,
 	};
 	const source = blockSourceLayer(context, interval, span, "table block");
-	const ids = metadata.flatMap((surface) => surface.ids);
+	const ids = metadataIds(metadata);
 	const tableContentSpan = interval?.contentSpan ?? span;
 	const tableXrefs = collectXrefsInSpan(context, tableContentSpan);
 	const tableAnchors = collectAnchorsInSpan(context, tableContentSpan).filter(

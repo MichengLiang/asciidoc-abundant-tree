@@ -2,17 +2,18 @@ import { type AbstractBlock, Cursor } from "@asciidoctor/core";
 import type { AsciidoctorBlock, LiteralLoad } from "./asciidoctor-adapter";
 import { includeDirectivePattern } from "./book-entry/reader-directive-patterns";
 import type { AttributeListReadings } from "./metadata-parser";
-import { officialMetadata } from "./metadata-parser";
-import type {
-	AbundantDocument,
-	AbundantNode,
-	AsciidoctorLayer,
-	DirectiveNode,
-	IncludeAttributes,
-	MetadataNode,
-	SectionNode,
-	SourceLayer,
-	TitleNode,
+import { officialMetadata, writtenId } from "./metadata-parser";
+import {
+	type AbundantDocument,
+	type AbundantNode,
+	type AsciidoctorLayer,
+	type DirectiveNode,
+	type IncludeAttributes,
+	literalDirectiveNames,
+	type MetadataNode,
+	type SectionNode,
+	type SourceLayer,
+	type TitleNode,
 } from "./model";
 import { definedObject } from "./object-utils";
 import {
@@ -21,7 +22,12 @@ import {
 	documentTitleLine,
 } from "./official-block-utils";
 import { walkOfficialBlocks } from "./official-block-walker";
-import { type LineTable, lineText, spanForLineText } from "./source-lines";
+import {
+	type LineTable,
+	lineText,
+	sourceSpanForRange,
+	spanForLineText,
+} from "./source-lines";
 import { addressOf } from "./xref-recognition";
 
 // literal mode 的收尾（09 号书第 13 章「交出什么」）：交出的字只取自补丁记下的 metadata 原行、官方的原始标题与源文本。
@@ -34,8 +40,7 @@ export function finishLiteralReading(
 		readonly attributeLists: AttributeListReadings;
 		readonly literal: LiteralLoad;
 		readonly titleSource: SourceLayer | undefined;
-		// include 方括号里的原文 → 官方的拆法（parser-core 先读好：官方的 parseAttributes 是异步的）。
-		readonly includeAttributes: ReadonlyMap<string, IncludeAttributes>;
+		readonly directives: LiteralDirectives;
 	},
 ): AbundantDocument {
 	const readMetadata = (node: MetadataNode) =>
@@ -60,11 +65,6 @@ export function finishLiteralReading(
 				node.metadata,
 				lineText(input.lineTable, node.line),
 			);
-		}
-		if (node.kind === "include") {
-			node.attributes = {
-				...(input.includeAttributes.get(node.attrlist) ?? {}),
-			};
 		}
 	});
 
@@ -104,7 +104,7 @@ export function finishLiteralReading(
 					}) as AbundantDocument["toolDiagnostics"][number],
 			),
 		],
-		directives: literalDirectives(input),
+		directives: input.directives.nodes,
 	};
 	if (!title) {
 		delete literalDocument.title;
@@ -137,10 +137,11 @@ export function finishLiteralReading(
 	return literalDocument;
 }
 
-// literal mode 拿走了条件指令行。官方往前多看几行再退回时（peekLines），退回的行数不算其间拿走的指令行，游标的行号
-// 因此多出一行，块的 source location 跟着错开（实测：`ifdef::x[]` 下面的段落报在下一行；条件成立时官方自己拿走
-// 指令行也是这样）。块读进的第一行由出处补丁按行记下（sourceRange.start），是源文里的行号：有它的块，坐标取它。
-// 在官方坐标的补正（completeOfficialSourceLocations）之后做：sourceRange 本来就是源行，不经那几处换算。
+// literal mode 拿走了条件指令行，官方的游标因此会多出行号，两处各管一段：出处补丁在预处理读取器退回行时把行号对回
+// 栈顶那一行的出处（节、日志与顶层的块靠它）；复合块、表格的内容交给新建的子读取器，它从块的起点逐行累加，不知道
+// 其间拿走过指令行（实测：`====` 里 `ifdef::y[]` 下面的段落报在 `ifdef` 那一行）。块读进的第一行由出处补丁按行记下
+// （sourceRange.start），是源文里的行号：这里有它的块，坐标都取它。在官方坐标的补正（completeOfficialSourceLocations）
+// 之后做：sourceRange 本来就是源行，不经那几处换算。
 export function alignLiteralSourceLocations(
 	officialDocument: AsciidoctorBlock,
 ): void {
@@ -227,13 +228,19 @@ function literalTitle(
 const sectionAnchorPattern =
 	/ (\\)?\[\[([\p{Alphabetic}_:][\p{Alphabetic}\p{N}\p{Pc}\-:.]*)(?:, *(.+?))?\]\]$/u;
 
+// 官方在标题组上认末尾的锚点，不在整行上认：对称写法 `== 甲 [[b]] ==` 的标题组是 `甲 [[b]]`（ExtAtxSectionTitleRx，
+// rx.js 268 行；markdown 的 `#` 写法默认开着）。两行式标题的第一行就是标题组。
+const atxTitlePattern = /^(=={0,5}|##{0,5})[ \t]+(.+?)(?:[ \t]+\1)?$/u;
+
 export function stripSectionAnchor(title: string): string {
 	const match = sectionAnchorPattern.exec(title);
 	return match && !match[1] ? title.slice(0, match.index) : title;
 }
 
 function sectionAnchorId(line: string): string | undefined {
-	const match = sectionAnchorPattern.exec(line.trimEnd());
+	const trimmed = line.trimEnd();
+	const title = atxTitlePattern.exec(trimmed)?.[2] ?? trimmed;
+	const match = sectionAnchorPattern.exec(title);
 	return match && !match[1] ? match[2] : undefined;
 }
 
@@ -259,7 +266,7 @@ export function headingIds(
 function metadataId(
 	metadata: readonly MetadataNode[] | undefined,
 ): string | undefined {
-	return (metadata ?? []).flatMap((node) => node.ids ?? []).at(-1);
+	return writtenId((metadata ?? []).map((node) => node.ids));
 }
 
 function literalSection(
@@ -287,30 +294,77 @@ function literalSection(
 	}
 }
 
-// include 方括号里的原文交给官方的 parseAttributes，不开替换（与块的 attrlist 同一个做法，09 号书第 8 章）。同一段原文
-// 只读一次。
-export async function readIncludeAttributes(
+// 补丁记下的指令，在投影之前拆一次：投影器据它把名为 include 的块宏读成的块建成 include 节点，收尾交出全部。
+export type LiteralDirectives = {
+	// 按行号排。
+	readonly nodes: DirectiveNode[];
+	// include 指令按行号，带方括号里的原文。
+	readonly includes: ReadonlyMap<
+		number,
+		{ readonly node: DirectiveNode; readonly attrlist: string }
+	>;
+};
+
+// include 方括号里的原文交给官方的 parseAttributes，不开替换（与块的 attrlist 同一个做法，09 号书第 8 章）；同一段
+// 原文只读一次。指令的原文是补丁记下的那一截：单行的条件指令里，include 是方括号里的文字，坐标落在行中间。
+export async function readLiteralDirectives(
 	literal: LiteralLoad,
+	lineTable: LineTable,
 	read: (text: string) => Promise<Record<string, unknown>>,
-): Promise<Map<string, IncludeAttributes>> {
+): Promise<LiteralDirectives> {
 	const readings = new Map<string, IncludeAttributes>([["", {}]]);
+	const nodes: DirectiveNode[] = [];
+	const includes = new Map<
+		number,
+		{ readonly node: DirectiveNode; readonly attrlist: string }
+	>();
 	for (const directive of literal.directives) {
-		const attrlist =
-			directive.kind === "include"
-				? includeDirectivePattern.exec(directive.text)?.groups?.attrlist
-				: undefined;
-		if (attrlist === undefined || readings.has(attrlist)) {
+		const name = literalDirectiveNames.find(
+			(known) => known === directive.kind,
+		);
+		if (name === undefined) {
 			continue;
 		}
-		const attributes: IncludeAttributes = {};
-		for (const [key, value] of Object.entries(await read(attrlist))) {
-			if (typeof value === "string" || value === null) {
-				attributes[key] = value;
+		const index = Math.max(
+			lineText(lineTable, directive.line).indexOf(directive.text),
+			0,
+		);
+		const node: DirectiveNode = {
+			kind: "directive",
+			name,
+			line: directive.line,
+			raw: directive.text,
+			sourceSpan: sourceSpanForRange(
+				lineTable,
+				directive.line,
+				index,
+				directive.text,
+			),
+		};
+		const groups =
+			name === "include"
+				? includeDirectivePattern.exec(directive.text)?.groups
+				: undefined;
+		if (groups) {
+			const attrlist = groups.attrlist ?? "";
+			let attributes = readings.get(attrlist);
+			if (attributes === undefined) {
+				attributes = {};
+				for (const [key, value] of Object.entries(await read(attrlist))) {
+					if (typeof value === "string" || value === null) {
+						attributes[key] = value;
+					}
+				}
+				readings.set(attrlist, attributes);
 			}
+			node.target = groups.target ?? "";
+			node.attributes = { ...attributes };
+			includes.set(directive.line, { node, attrlist });
 		}
-		readings.set(attrlist, attributes);
+		nodes.push(node);
 	}
-	return readings;
+	nodes.sort((left, right) => left.line - right.line);
+	return { nodes, includes };
 }
 
 // 作者写下的 ID：官方读掉的每一行 metadata 里的、节标题末尾的与行内锚点的。目标只留 ID 是其中之一的：
@@ -387,8 +441,12 @@ function literalMetadata(
 		// 官方先拆命名属性、再拆简写，简写的 #id 盖掉 id=。
 		if (shorthand.ids.length > 0) ids.splice(0, ids.length);
 		ids.unshift(...shorthand.ids);
-		roles.unshift(...shorthand.roles);
-		options.unshift(...shorthand.options);
+		// 简写的 role 接在 role= 后面（官方的 role 是 `role= 的值 简写的值`）；简写的 option 是另设的 `名字-option` 键，
+		// 排在命名的后面，已有的不挪位置（parser.js parseStyleAttribute）。
+		roles.push(...shorthand.roles);
+		options.push(
+			...shorthand.options.filter((option) => !options.includes(option)),
+		);
 	}
 	node.ids = ids;
 	node.roles = roles;
@@ -456,51 +514,6 @@ function parseStyleShorthand(raw: string): {
 		roles: string[];
 		options: string[];
 	};
-}
-
-function literalDirectives(input: {
-	readonly lineTable: LineTable;
-	readonly literal: LiteralLoad;
-	readonly includeAttributes: ReadonlyMap<string, IncludeAttributes>;
-}): DirectiveNode[] {
-	return input.literal.directives
-		.filter(
-			(
-				directive,
-			): directive is typeof directive & {
-				kind: DirectiveNode["name"];
-			} =>
-				[
-					"ifdef",
-					"ifndef",
-					"ifeval",
-					"endif",
-					"include",
-					"leveloffset",
-				].includes(directive.kind),
-		)
-		.map((directive): DirectiveNode => {
-			const include =
-				directive.kind === "include"
-					? includeDirectivePattern.exec(directive.text)?.groups
-					: undefined;
-			return {
-				kind: "directive",
-				name: directive.kind,
-				line: directive.line,
-				raw: directive.text,
-				sourceSpan: spanForLineText(input.lineTable, directive.line, 1),
-				...(include
-					? {
-							target: include.target ?? "",
-							attributes: {
-								...(input.includeAttributes.get(include.attrlist ?? "") ?? {}),
-							},
-						}
-					: {}),
-			};
-		})
-		.sort((left, right) => left.line - right.line);
 }
 
 function logLevel(severity: string): "info" | "warning" | "error" {

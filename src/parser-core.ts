@@ -9,7 +9,7 @@ import { attachHeadingDescriptionMetadata } from "./heading-description-metadata
 import {
 	alignLiteralSourceLocations,
 	finishLiteralReading,
-	readIncludeAttributes,
+	readLiteralDirectives,
 } from "./literal-reading";
 import { readAttributeLists } from "./metadata-parser";
 import type { AbundantDocument, AsciidoctorLayer, ParserInfo } from "./model";
@@ -50,6 +50,11 @@ export async function parseAsciidoctorDocument(
 	const attributeLists = await readAttributeLists(input.lineTable, (text) =>
 		input.adapter.readAttributeList(input.officialDocument, text),
 	);
+	const literalDirectives = input.literal
+		? await readLiteralDirectives(input.literal, input.lineTable, (text) =>
+				input.adapter.readAttributeList(input.officialDocument, text),
+			)
+		: undefined;
 	const sourceSurfaces = projectSourceSurfaces({
 		officialDocument: input.officialDocument,
 		lineTable: input.lineTable,
@@ -92,15 +97,8 @@ export async function parseAsciidoctorDocument(
 		intervalByBlock: sourceSurfaces.intervalByBlock,
 		projectableBlocks: sourceSurfaces.projectableBlocks,
 		sectionByBlock: sourceSurfaces.sectionByBlock,
-		literal: input.literal
-			? {
-					includeBlocks: input.literal.includeBlocks,
-					includeLines: new Set(
-						input.literal.directives
-							.filter((directive) => directive.kind === "include")
-							.map((directive) => directive.line),
-					),
-				}
+		literal: literalDirectives
+			? { includes: literalDirectives.includes }
 			: undefined,
 	});
 
@@ -135,16 +133,14 @@ export async function parseAsciidoctorDocument(
 		toolDiagnostics: sourceSurfaces.toolDiagnostics,
 	};
 	// literal mode 不把标题下的描述列表摘成字段：那是读者的约定，由读者照它自己的规则读。
-	if (input.literal) {
+	if (input.literal && literalDirectives) {
 		return finishLiteralReading(document, {
 			officialDocument: input.officialDocument,
 			lineTable: input.lineTable,
 			attributeLists,
 			literal: input.literal,
 			titleSource,
-			includeAttributes: await readIncludeAttributes(input.literal, (text) =>
-				input.adapter.readAttributeList(input.officialDocument, text),
-			),
+			directives: literalDirectives,
 		});
 	}
 	return attachHeadingDescriptionMetadata(document);

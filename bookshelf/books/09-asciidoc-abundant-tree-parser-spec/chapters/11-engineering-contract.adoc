@@ -84,7 +84,7 @@ Adapter 只经由 `@asciidoctor/core` 4.x 的公开导出与它自带的类型�
 
 补丁是 `patches/@asciidoctor__core@<版本>.patch`，由 pnpm 的 `patchedDependencies`（`pnpm-workspace.yaml`）在安装时打上，锁文件记下它的哈希。它改 core 的 `src/` 里四个文件：`reader.js` 维护每一行的出处与已读记录，选取过滤交出真正选中的源行号；`parser.js` 记下读块与节之前确认读掉的 metadata 行，在建完块时挂上 `sourceRange`，把出处交给新建的读取器，官方为节与 discrete 标题生成 ID 时记下 `idGenerated`；`table.js` 把出处交给 `a|` 单元格；`list.js` 在 `foldFirst` 时留下 `textSourceRange`。补丁只记录、不改读法：aat 的忠实来自它与书架构建、网页渲染所用的官方 core 读法相同，读法一改，这个根基就没有了。唯一的例外是 literal mode 的开关（第 13 章「照字面读一个文件」）：它默认关着，打开时只改预处理的三处（条件指令、`include`、`:leveloffset:`），关着时读法不变。核对办法是把同一批书分别经官方 core 与补丁版 core 转成 HTML，逐字节相同。
 
-改动只有一百多行，一个补丁文件跟着 aat 仓库走，不另开 fork 仓库。上游对行号跟踪的立场是等 AsciiDoc 规范的 ASG 落地时再处理（https://github.com/asciidoctor/asciidoctor/issues/4907[asciidoctor#4907]），不会为下游改，所以补丁是长期的。
+补丁加三百行上下，贴着官方读行的地方写，一个补丁文件跟着 aat 仓库走，不另开 fork 仓库。上游对行号跟踪的立场是等 AsciiDoc 规范的 ASG 落地时再处理（https://github.com/asciidoctor/asciidoctor/issues/4907[asciidoctor#4907]），不会为下游改，所以补丁是长期的。
 
 补丁只在本仓库安装时生效，装 aat 的人从 npm 拿到的是官方 core。所以 tsdown 把补丁版 core 打进 aat 的 dist，`@asciidoctor/core` 是开发依赖，用户的依赖树里没有它。aat 交出的 `AbundantDocument` 是纯数据，include 解析器经 aat 的 API 登记，与用户自己装的 core 互不相干。core 发布的浏览器构建是预先打好的，不带补丁：aat 的浏览器入口与 `apps/projection-teacher` 的 Vite 都从补丁版 core 的 `src/browser.js` 打包，二者共用 `scripts/patched-core.ts` 的别名与两个桩，与 core 自己的 rollup 配置一样换掉只在 Node 里用的模板转换器与 highlight.js 构建期模块。core 的模块放进单独的分块，文件名以 `asciidoctor-core-` 开头；浏览器冒烟测试据此放行 core 里按需加载的 `node:` 导入，aat 自己的代码带 `node:` 导入仍然失败。
 

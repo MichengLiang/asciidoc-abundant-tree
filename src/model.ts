@@ -255,7 +255,7 @@ export type IncludeAttributes = Record<string, string | null>;
 export type IncludeNode = NodeBase & {
 	kind: "include";
 	line: number;
-	// 指令原行。
+	// 补丁记下的指令原文（同 DirectiveNode.raw）。
 	raw: string;
 	// 写下的目标与方括号里的原文，不替换属性。
 	target: string;
@@ -265,11 +265,22 @@ export type IncludeNode = NodeBase & {
 	span?: LineSpan;
 };
 
-// literal mode：一条预处理指令（ifdef、ifndef、ifeval、endif、include）或没有生效的 :leveloffset: 条目。
+// literal mode：一条预处理指令（ifdef、ifndef、ifeval、endif、include）或没有生效的 :leveloffset: 条目。补丁记下的种类里
+// 只有这几种交出。
+export const literalDirectiveNames = [
+	"ifdef",
+	"ifndef",
+	"ifeval",
+	"endif",
+	"include",
+	"leveloffset",
+] as const;
+
 export type DirectiveNode = {
 	kind: "directive";
-	name: "ifdef" | "ifndef" | "ifeval" | "endif" | "include" | "leveloffset";
+	name: (typeof literalDirectiveNames)[number];
 	line: number;
+	// 补丁记下的指令原文：单行的条件指令里，include 是方括号里的那一截，sourceSpan 只盖它。
 	raw: string;
 	sourceSpan?: SourceSpan;
 	// name 为 include 时：写下的目标与方括号里的参数（同 IncludeNode）。listing、段落里的 include 没有节点，只有这一条。
@@ -333,7 +344,7 @@ export type ParseAbundantTreeOptions =
 	  }
 	| {
 			// literal mode 照写下的样子读一个文件（09 号书第 13 章）。给了 sourceText 时不读文件系统，
-			// sourcePath 只作文档名与相对路径的基准。
+			// sourcePath 只作文档名：include 不展开，相对路径也就不解析。
 			sourcePath: string;
 			sourceText?: string;
 			mode: "literal";
@@ -360,7 +371,7 @@ export type IncludeResolverRequest = {
 	// Asciidoctor 解析出的属性，与书架构建时 Asciidoctor 的 include 处理器收到的相同：位置属性以序号为键，
 	// opts 展开为 `<名字>-option`。留空的位置属性值为 null：`[,beta]` 的 1、`[beta,,gamma]` 的 2。
 	// 原样转交、不删键，因为 Asciidoctor.js 3 对后一种直接丢掉空位，宿主无从还原，两侧只能在 null 上对齐。
-	readonly attributes: Readonly<Record<string, string | null>>;
+	readonly attributes: Readonly<IncludeAttributes>;
 	// directive 所在源文件的绝对路径。
 	readonly sourcePath: string;
 };

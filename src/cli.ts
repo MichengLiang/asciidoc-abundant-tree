@@ -241,6 +241,12 @@ function parseArgs(args: string[]): {
 	if (serve && sourcePath !== undefined) {
 		throw new Error("--serve reads its files from stdin; do not pass a file.");
 	}
+	if (
+		mode === "literal" &&
+		(format === "rdf12" || format === "rdf12-json-ld")
+	) {
+		throw new Error("--mode literal has no RDF 1.2 output.");
+	}
 
 	return { help, serve, sourcePath, format, mode, documentRoot };
 }
@@ -354,21 +360,30 @@ export function isDirectRun(
 	}
 }
 
-/* c8 ignore start */
-async function startServing(args: string[]): Promise<CliResult> {
+// 带 --serve 的命令行：参数读对了才开始读 stdin；--help 只交回用法，不等 stdin。
+export async function runServing(
+	args: string[],
+	input: Readable,
+	output: Writable,
+): Promise<CliResult> {
+	let help: boolean;
 	try {
-		parseArgs(args);
+		help = parseArgs(args).help;
 	} catch (error) {
 		return { code: 1, stdout: "", stderr: formatError(error) };
 	}
-	await serveLiteral(process.stdin, process.stdout);
+	if (help) {
+		return { code: 0, stdout: USAGE, stderr: "" };
+	}
+	await serveLiteral(input, output);
 	return { code: 0, stdout: "", stderr: "" };
 }
 
+/* c8 ignore start */
 if (isDirectRun(process.argv[1])) {
 	const args = process.argv.slice(2);
 	const result = args.includes("--serve")
-		? await startServing(args)
+		? await runServing(args, process.stdin, process.stdout)
 		: await runCli(args);
 	if (result.stdout) {
 		process.stdout.write(
