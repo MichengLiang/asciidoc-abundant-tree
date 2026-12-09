@@ -1,0 +1,541 @@
+import { PassThrough } from "node:stream";
+import { describe, expect, it, vi } from "vitest";
+import { runCli, serveLiteral } from "../src/cli";
+import type {
+	AbundantDocument,
+	AbundantNode,
+	IncludeNode,
+	SectionNode,
+	SourceSpan,
+} from "../src/model";
+import { parseAbundantTree } from "../src/parser";
+import { writeFixture } from "./helpers";
+
+// 09 号书第 13 章「照字面读一个文件」：include 不展开，条件指令的各个分支都读，层级偏移不生效，属性引用照写下的字。
+// 结构仍由 Asciidoctor 定，交出的字取自源文本。
+
+const read = (sourceText: string, sourcePath = "literal.adoc") =>
+	parseAbundantTree({ sourcePath, sourceText, mode: "literal" });
+
+describe("literal mode: include", () => {
+	const source = [
+		"= 书",
+		"include::head.adoc[]",
+		":doctype: book",
+		"include::attrs.adoc[]",
+		":toc:",
+		"include::more.adoc[]",
+		":sectnums:",
+		"",
+		"[preface]",
+		"include::preface.adoc[]",
+		"",
+		"[#part-one.r, partintro=yes]",
+		"include::{chapters}/one.adoc[leveloffset=+1,lines=1..5]",
+		"",
+		"----",
+		"include::code.adoc[]",
+		"----",
+		"",
+		"|===",
+		"|单元格",
+		"include::cell.adoc[]",
+		"|===",
+	].join("\n");
+
+	it("reads an include line in the body as an include node carrying the block attributes above it", async () => {
+		const document = await read(source);
+		const includes = collect(document.children, "include") as IncludeNode[];
+
+		expect(
+			includes.map((node) => [
+				node.line,
+				node.raw,
+				node.target,
+				node.attrlist,
+				node.metadata?.map((item) => item.raw),
+				node.span,
+			]),
+		).toEqual([
+			[
+				10,
+				"include::preface.adoc[]",
+				"preface.adoc",
+				"",
+				["[preface]"],
+				{ startLine: 9, endLine: 10 },
+			],
+			[
+				13,
+				"include::{chapters}/one.adoc[leveloffset=+1,lines=1..5]",
+				"{chapters}/one.adoc",
+				"leveloffset=+1,lines=1..5",
+				["[#part-one.r, partintro=yes]"],
+				{ startLine: 12, endLine: 13 },
+			],
+		]);
+		expect(includes[0]?.metadata?.[0]?.style).toBe("preface");
+		expect(includes[1]?.metadata?.[0]).toMatchObject({
+			ids: ["part-one"],
+			roles: ["r"],
+			attributes: { partintro: "yes" },
+		});
+		expect(document.toolDiagnostics).toEqual([]);
+	});
+
+	it("records every include, and keeps the ones in a listing and a table cell as text", async () => {
+		const document = await read(source);
+
+		expect(
+			document.directives?.map((directive) => [
+				directive.name,
+				directive.line,
+				directive.raw,
+			]),
+		).toEqual([
+			["include", 2, "include::head.adoc[]"],
+			["include", 4, "include::attrs.adoc[]"],
+			["include", 6, "include::more.adoc[]"],
+			["include", 10, "include::preface.adoc[]"],
+			[
+				"include",
+				13,
+				"include::{chapters}/one.adoc[leveloffset=+1,lines=1..5]",
+			],
+			["include", 16, "include::code.adoc[]"],
+			["include", 21, "include::cell.adoc[]"],
+		]);
+		const listing = collect(document.children, "listing")[0];
+		expect(listing).toMatchObject({ content: "include::code.adoc[]" });
+		expect(collect(document.children, "table")).toHaveLength(1);
+	});
+
+	it("takes an include out of the document header, as Asciidoctor replaces it there", async () => {
+		const document = await read(source);
+
+		// 留在行流里，紧跟标题的 include 会被读成作者行；夹在属性条目之间的会让文档头提前结束。
+		expect(document.title).toMatchObject({ text: "书", line: 1 });
+		expect(document.children[0]).toMatchObject({ kind: "include", line: 10 });
+		expect(
+			(collect(document.children, "include") as IncludeNode[]).map(
+				(node) => node.line,
+			),
+		).toEqual([10, 13]);
+	});
+
+	it("reads an escaped include as text", async () => {
+		const document = await read(
+			["= 书", "", "\\include::esc.adoc[]", "", "段落"].join("\n"),
+		);
+
+		expect(collect(document.children, "include")).toEqual([]);
+		expect(document.directives).toEqual([]);
+		expect(document.children[0]).toMatchObject({
+			kind: "paragraph",
+			text: "\\include::esc.adoc[]",
+		});
+	});
+});
+
+describe("literal mode: conditionals and leveloffset", () => {
+	it("reads both branches and records the directives without evaluating them", async () => {
+		const document = await read(
+			[
+				"= 书",
+				"",
+				"ifdef::backend-html5[]",
+				"== 甲支",
+				"endif::backend-html5[]",
+				"ifndef::backend-html5[]",
+				"== 乙支",
+				"endif::[]",
+				"",
+				"ifdef::nowhere[单行的文字]",
+			].join("\n"),
+		);
+
+		expect(sections(document).map((section) => section.title)).toEqual([
+			"甲支",
+			"乙支",
+		]);
+		expect(
+			document.directives?.map((directive) => [directive.name, directive.line]),
+		).toEqual([
+			["ifdef", 3],
+			["endif", 5],
+			["ifndef", 6],
+			["endif", 8],
+			["ifdef", 10],
+		]);
+		// 单行的条件指令照条件成立时的读法：这一行读成方括号里的文字。
+		expect(collect(document.children, "paragraph")).toHaveLength(1);
+	});
+
+	it("keeps the coordinates of the blocks right after a conditional directive", async () => {
+		// 官方退回往前多看的行时不算其间拿走的指令行，游标多出一行；块的坐标取出处补丁记下的第一行。
+		const document = await read(
+			[
+				"= 书",
+				"",
+				"ifdef::x[]",
+				"* 甲项 xref:a[]",
+				"endif::x[]",
+				"ifndef::x[]",
+				"====",
+				"ifdef::y[]",
+				"例中段 xref:b[]",
+				"endif::y[]",
+				"====",
+				"endif::x[]",
+				"",
+				"ifdef::z[]",
+				"段落 xref:c[]",
+				"endif::z[]",
+			].join("\n"),
+		);
+
+		expect(
+			document.xrefOccurrences.map((xref) => [
+				xref.raw,
+				xref.sourceSpan?.start.line,
+			]),
+		).toEqual([
+			["xref:a[]", 4],
+			["xref:b[]", 9],
+			["xref:c[]", 15],
+		]);
+		expect(
+			collect(document.children, "paragraph").map((node) => [
+				(node as { text?: string }).text,
+				node.source?.span,
+			]),
+		).toEqual([
+			["例中段 xref:b[]", { startLine: 9, endLine: 9 }],
+			["段落 xref:c[]", { startLine: 15, endLine: 15 }],
+		]);
+		expect(document.toolDiagnostics).toEqual([]);
+	});
+
+	it("records :leveloffset: and does not apply it", async () => {
+		const document = await read(
+			[
+				"= 书",
+				"",
+				":leveloffset: +1",
+				"",
+				"== 一级",
+				"",
+				":leveloffset!:",
+			].join("\n"),
+		);
+
+		expect(sections(document).map((section) => section.level)).toEqual([1]);
+		expect(
+			document.directives?.map((directive) => [
+				directive.name,
+				directive.line,
+				directive.raw,
+			]),
+		).toEqual([
+			["leveloffset", 3, ":leveloffset: +1"],
+			["leveloffset", 7, ":leveloffset!:"],
+		]);
+	});
+});
+
+describe("literal mode: written text", () => {
+	const source = [
+		"= 书 {x}",
+		":x: 甲",
+		":book: ../03/book.adoc",
+		"",
+		"[.r, key={x}]",
+		"== 标题 {x}",
+		"",
+		"[[{x}]]",
+		"见 xref:{book}#照字面读[] 与 <<{x}>> 与 xref:t[rel={x}]。",
+		"",
+		"[#id-{x}]",
+		"段落",
+		"",
+		"include::{x}/f.adoc[lines={x}]",
+		"",
+		"[discrete]",
+		"=== 独立 {x}",
+	].join("\n");
+
+	it("hands out no evaluated attribute value anywhere", async () => {
+		const document = await read(source);
+		const strings: [string, string][] = [];
+		collectStrings(document, "", strings);
+
+		// 只有覆盖着属性条目那一行的源文本切片里有“甲”。
+		expect(
+			strings.filter(
+				([path, value]) =>
+					path !== "/sourceText" &&
+					value.includes("甲") &&
+					!value.includes(":x: 甲"),
+			),
+		).toEqual([]);
+		expect(document.title?.text).toBe("书 {x}");
+		expect(sections(document)[0]).toMatchObject({
+			title: "标题 {x}",
+			ids: [],
+			idOrigin: "asciidoctor-generated",
+		});
+		expect(sections(document)[0]?.metadata?.[0]?.attributes).toEqual({
+			key: "{x}",
+		});
+		expect(
+			document.targets.find((target) => target.targetType === "block"),
+		).toBeUndefined();
+	});
+
+	it("gives every written target as the slice of the source text", async () => {
+		const document = await read(source);
+		const lines = source.split("\n");
+		const slice = (span: SourceSpan | undefined) =>
+			span && span.start.line === span.end.line
+				? [...(lines[span.start.line - 1] ?? "")]
+						.slice(span.start.column - 1, span.end.column - 1)
+						.join("")
+				: undefined;
+
+		expect(
+			document.xrefOccurrences.map((xref) => [
+				xref.raw,
+				slice(xref.sourceSpan),
+				xref.target,
+				xref.selector,
+				xref.document,
+				xref.attributes,
+			]),
+		).toEqual([
+			[
+				"xref:{book}#照字面读[]",
+				"xref:{book}#照字面读[]",
+				"{book}#照字面读",
+				"照字面读",
+				"{book}",
+				undefined,
+			],
+			["<<{x}>>", "<<{x}>>", "{x}", "{x}", undefined, undefined],
+			[
+				"xref:t[rel={x}]",
+				"xref:t[rel={x}]",
+				"t",
+				"t",
+				undefined,
+				{ rel: "{x}" },
+			],
+		]);
+		for (const xref of document.xrefOccurrences) {
+			expect(xref.asciidoctor).toBeUndefined();
+		}
+		const include = collect(document.children, "include")[0] as IncludeNode;
+		expect(include.raw).toBe(lines[include.line - 1]);
+		expect(include).toMatchObject({
+			target: "{x}/f.adoc",
+			attrlist: "lines={x}",
+		});
+	});
+
+	it("takes the section ids written above the title and at its end", async () => {
+		const document = await read(
+			[
+				"= 书",
+				"",
+				"[#a]",
+				"== 甲 [[b]]",
+				"",
+				"[[c]]",
+				"[#d%open.r]",
+				"== 乙",
+				"",
+				"== 丙 [[e, 参考]]",
+			].join("\n"),
+		);
+
+		expect(
+			sections(document).map((section) => [
+				section.title,
+				section.ids,
+				section.idOrigin,
+			]),
+		).toEqual([
+			["甲", ["a", "b"], "source"],
+			["乙", ["c", "d"], "source"],
+			["丙", ["e"], "source"],
+		]);
+		expect(sections(document)[1]?.metadata?.[1]).toMatchObject({
+			ids: ["d"],
+			roles: ["r"],
+			options: ["open"],
+		});
+	});
+
+	it("leaves a description list under a heading among its children", async () => {
+		const document = await read(
+			["= 书", "", "== 菜", "", "难度:: 中 {x}", "火候::", "  小火"].join("\n"),
+		);
+		const section = sections(document)[0];
+
+		expect(section?.descriptionMetadata).toBeUndefined();
+		const list = section?.children?.[0];
+		expect(list?.kind).toBe("descriptionList");
+		if (list?.kind !== "descriptionList") return;
+		expect(
+			list.items.map((item) => [
+				item.terms.map((term) => [term.text, term.sourceSpan]),
+				item.description?.text,
+				item.description?.sourceSpan,
+			]),
+		).toEqual([
+			[
+				[
+					[
+						"难度",
+						{ start: { line: 5, column: 1 }, end: { line: 5, column: 3 } },
+					],
+				],
+				"中 {x}",
+				{ start: { line: 5, column: 6 }, end: { line: 5, column: 11 } },
+			],
+			[
+				[
+					[
+						"火候",
+						{ start: { line: 6, column: 1 }, end: { line: 6, column: 3 } },
+					],
+				],
+				"  小火",
+				{ start: { line: 7, column: 1 }, end: { line: 7, column: 5 } },
+			],
+		]);
+	});
+
+	it("gives the document title its line and the metadata read before it", async () => {
+		const document = await read(
+			["// 注释", "[#top]", "= 书", "", "正文"].join("\n"),
+		);
+
+		expect(document.title).toMatchObject({ text: "书", line: 3 });
+		expect(
+			document.title?.metadata?.map((item) => [item.raw, item.ids]),
+		).toEqual([["[#top]", ["top"]]]);
+	});
+
+	it("leaves Asciidoctor's log in toolDiagnostics", async () => {
+		const stderr = vi.spyOn(process.stderr, "write");
+		const document = await read(
+			["= 书", "", "=== 跳级", "", "文字"].join("\n"),
+		);
+
+		expect(document.toolDiagnostics).toContainEqual(
+			expect.objectContaining({
+				level: "warning",
+				code: "asciidoctor.log",
+				source: { start: { line: 3, column: 1 }, end: { line: 3, column: 7 } },
+			}),
+		);
+		expect(stderr).not.toHaveBeenCalled();
+		stderr.mockRestore();
+	});
+});
+
+describe("literal mode: reading files", () => {
+	it("reads the file system only when sourceText is not given", async () => {
+		const path = writeFixture(
+			"literal-file.adoc",
+			"= 文件\n\ninclude::x.adoc[]\n",
+		);
+		const document = await parseAbundantTree({
+			sourcePath: path,
+			mode: "literal",
+		});
+
+		expect(document.mode).toBe("literal");
+		expect(collect(document.children, "include")).toHaveLength(1);
+		const result = await runCli([path, "--mode", "literal", "--json"]);
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.stdout).mode).toBe("literal");
+	});
+});
+
+describe("literal mode: serving", () => {
+	it("answers each request with one line and keeps reading after a bad one", async () => {
+		const input = new PassThrough();
+		const output = new PassThrough();
+		const chunks: string[] = [];
+		output.on("data", (chunk) => chunks.push(String(chunk)));
+		const stderr = vi.spyOn(process.stderr, "write");
+		const serving = serveLiteral(input, output);
+		input.write(
+			`${JSON.stringify({ path: "a.adoc", text: "= 甲\n\ninclude::x.adoc[]\n" })}\n`,
+		);
+		input.write("{not json}\n");
+		input.write(`${JSON.stringify({ path: "b.adoc" })}\n`);
+		input.end(`${JSON.stringify({ path: "c.adoc", text: "=== 跳级\n" })}\n`);
+		await serving;
+		stderr.mockRestore();
+
+		const replies = chunks
+			.join("")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+		expect(
+			replies.map((reply) => [reply.path, Object.keys(reply).sort()]),
+		).toEqual([
+			["a.adoc", ["document", "path"]],
+			[null, ["error", "path"]],
+			["b.adoc", ["error", "path"]],
+			["c.adoc", ["document", "path"]],
+		]);
+		const first = replies[0].document as AbundantDocument;
+		expect(first.mode).toBe("literal");
+		expect(first.title?.text).toBe("甲");
+		expect(collect(first.children, "include")).toHaveLength(1);
+		expect(stderr).not.toHaveBeenCalled();
+	});
+
+	it("serves only literal mode and takes no file", async () => {
+		expect((await runCli(["--serve"])).stderr).toMatch(/--mode literal/);
+		expect(
+			(await runCli(["--serve", "--mode", "literal", "a.adoc"])).code,
+		).toBe(1);
+	});
+});
+
+function sections(document: AbundantDocument): SectionNode[] {
+	return collect(document.children, "section") as SectionNode[];
+}
+
+function collect(
+	nodes: readonly AbundantNode[] | undefined,
+	kind: AbundantNode["kind"],
+): AbundantNode[] {
+	return (nodes ?? []).flatMap((node) => [
+		...(node.kind === kind ? [node] : []),
+		...collect(node.children, kind),
+	]);
+}
+
+function collectStrings(
+	value: unknown,
+	path: string,
+	into: [string, string][],
+): void {
+	if (typeof value === "string") {
+		into.push([path, value]);
+	} else if (Array.isArray(value)) {
+		for (const [index, item] of value.entries()) {
+			collectStrings(item, `${path}/${index}`, into);
+		}
+	} else if (value !== null && typeof value === "object") {
+		for (const [key, item] of Object.entries(value)) {
+			collectStrings(item, `${path}/${key}`, into);
+		}
+	}
+}
