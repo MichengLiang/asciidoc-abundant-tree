@@ -401,6 +401,8 @@ pnpm dev samples/book-entry-demo/book.adoc --mode book-entry --document-root sam
 
 The source-range patch for `@asciidoctor/core` lives in `patches/` and is applied by pnpm (`patchedDependencies` in `pnpm-workspace.yaml`). What it records, why it is bundled, and how to carry it to a new Asciidoctor.js release are specified in the parser spec (`bookshelf/books/09-asciidoc-abundant-tree-parser-spec`, chapter 7 "官方读进的范围" and chapter 11 "带出处的 core").
 
+Maintainer notes — gates, releasing, and comparing a change against the previous version — live in [`maintenance/`](./maintenance/index.md).
+
 ## Release State
 
 The package is usable for single-file source analysis, explicit book-entry include graphs, xref/target auditing, and RDF 1.2 heading projection. The object model and RDF vocabulary are intentionally small and conservative. Prefer pinning a minor version in production workflows and checking the JSON and RDF shapes against your own fixtures before relying on it for large document systems.
