@@ -267,6 +267,7 @@ function virtualDocumentWithTitle(): AbundantDocument {
 		targets: [],
 		xrefOccurrences: [],
 		anchorOccurrences: [],
+		inlineLiteralOccurrences: [],
 		headingInlineMetadataOccurrences: [],
 		toolDiagnostics: [],
 	};

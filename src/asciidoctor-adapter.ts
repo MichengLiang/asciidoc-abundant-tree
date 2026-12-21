@@ -155,6 +155,30 @@ export type AnchorProbeResult = {
 	}[];
 };
 
+// 行内字面量（09 号书第 8 章 Inline Literal Occurrence）：一个候选从 start 起，它的内容到 contentEnd 为止（收尾的记号从这里
+// 起），照官方的正则定出。等宽与透传分开探测：等宽看转换器接到的 monospaced 行内节点，透传看节点的 extractPassthroughs
+// 抽走了什么。
+export type InlineLiteralSpan = {
+	readonly start: number;
+	readonly contentEnd: number;
+};
+
+export type InlineLiteralProbeRequest = {
+	readonly owner: AsciidoctorBlock;
+	readonly title: boolean;
+	readonly text: string;
+	readonly monospace: readonly InlineLiteralSpan[];
+	readonly passthrough: readonly InlineLiteralSpan[];
+};
+
+export type InlineLiteralProbeResult = {
+	// 与请求里的候选一一对应：官方在这个位置、以这个止点认下了它。
+	readonly monospace: readonly boolean[];
+	readonly passthrough: readonly boolean[];
+	// 官方认下、两头没对上同一个候选的等宽：源里没有对得上的写法。
+	readonly monospaceWithoutSource: number;
+};
+
 // 探测期间转换器把接到的哪一类行内节点换成记录标记：capture 交回要记下的事实，交回 undefined 的节点照常转换。
 type ProbeState = {
 	active: boolean;
@@ -168,6 +192,9 @@ type SubstitutingNode = {
 	applySubs(text: string, subs?: string[]): Promise<string | string[]>;
 	applyTitleSubs(text: string): Promise<string | string[]>;
 	subAttributes(text: string): string;
+	// 官方抽走透传，换成占位符（substitutors.js 1582 行）；抽走的记进节点自己的 passthroughs，applySubs 收尾时还原。
+	extractPassthroughs(text: string): string;
+	passthroughs: unknown[];
 	parseAttributes(
 		attrlist: string,
 		posattrs?: string[],
@@ -184,15 +211,21 @@ export function xrefProbeLoadOptions(): {
 	register(document: AsciidoctorBlock): void;
 } {
 	const state: ProbeState = { active: false, capture: undefined, hits: [] };
+	const marked = (node: Inline, html: string): string => {
+		const hit = state.active ? state.capture?.(node, html) : undefined;
+		if (hit === undefined) {
+			return html;
+		}
+		state.hits.push(hit);
+		return String.fromCodePoint(MARKER_BASE + state.hits.length - 1);
+	};
 	class XrefProbeConverter extends Html5Converter {
 		override async convert_inline_anchor(node: Inline): Promise<string> {
-			const html = await super.convert_inline_anchor(node);
-			const hit = state.active ? state.capture?.(node, html) : undefined;
-			if (hit === undefined) {
-				return html;
-			}
-			state.hits.push(hit);
-			return String.fromCodePoint(MARKER_BASE + state.hits.length - 1);
+			return marked(node, await super.convert_inline_anchor(node));
+		}
+		// 等宽也是替换里新建、立即交给转换器的行内节点（convertQuotedText）：探测行内字面量时接它。
+		override async convert_inline_quoted(node: Inline): Promise<string> {
+			return marked(node, await super.convert_inline_quoted(node));
 		}
 	}
 	return {
@@ -246,6 +279,10 @@ export type AsciidoctorAdapter = {
 		document: AsciidoctorBlock,
 		requests: readonly AnchorProbeRequest[],
 	): Promise<AnchorProbeResult[]>;
+	probeInlineLiterals(
+		document: AsciidoctorBlock,
+		requests: readonly InlineLiteralProbeRequest[],
+	): Promise<InlineLiteralProbeResult[]>;
 	expandAttributes(
 		document: AsciidoctorBlock,
 		requests: readonly AttributeExpansionRequest[],
@@ -298,6 +335,7 @@ export function createAsciidoctorAdapter(
 		},
 		probeXrefs,
 		probeAnchors,
+		probeInlineLiterals,
 		expandAttributes,
 		readAttributeList,
 	};
@@ -560,7 +598,6 @@ async function probeMarked<Hit>(
 	},
 	capture: (node: Inline, html: string) => Hit | undefined,
 ): Promise<{ readonly candidate: number | undefined; readonly hit: Hit }[]> {
-	const owner = request.owner as unknown as SubstitutingNode;
 	const subs = probeSubstitutions(request);
 	if (subs === undefined || request.candidates.length > MAX_PROBE_INDEX) {
 		return [];
@@ -578,6 +615,41 @@ async function probeMarked<Hit>(
 	});
 	marked += request.text.slice(last);
 
+	const { output, hits } = await substituteMarked(
+		state,
+		root,
+		request,
+		subs,
+		marked,
+		capture,
+	);
+	const found: { candidate: number | undefined; hit: Hit }[] = [];
+	const codePoints = [...output].map(
+		(character) => character.codePointAt(0) ?? 0,
+	);
+	for (const [index, codePoint] of codePoints.entries()) {
+		if (codePoint < MARKER_BASE) {
+			continue;
+		}
+		const hit = hits[codePoint - MARKER_BASE];
+		if (hit === undefined) {
+			continue;
+		}
+		found.push({ candidate: sentinelIndex(codePoints[index - 1] ?? 0), hit });
+	}
+	return found;
+}
+
+// 一份插好哨兵的文字交给收下它的官方节点重跑一遍替换：转换器把 capture 认下的行内节点换成记录标记，交回输出与记下的节点。
+async function substituteMarked<Hit>(
+	state: ProbeState,
+	root: Document,
+	request: { readonly owner: AsciidoctorBlock; readonly title: boolean },
+	subs: string[],
+	marked: string,
+	capture: (node: Inline, html: string) => Hit | undefined,
+): Promise<{ readonly output: string; readonly hits: readonly Hit[] }> {
+	const owner = request.owner as unknown as SubstitutingNode;
 	const footnotes = root.getFootnotes();
 	const footnotesBefore = footnotes.length;
 	state.active = true;
@@ -603,22 +675,180 @@ async function probeMarked<Hit>(
 	footnotes.splice(footnotesBefore);
 	const hits = state.hits as Hit[];
 	state.hits = [];
+	return { output, hits };
+}
 
-	const found: { candidate: number | undefined; hit: Hit }[] = [];
+// 行内字面量的探测（09 号书第 8 章 Inline Literal Occurrence）。每个候选两个哨兵：起点前插 2i，内容的末尾（收尾记号之前）
+// 插 2i+1。哨兵与它顶替位置上的字同类（单词字符或不是），像 xref 的哨兵那样：起点哨兵照候选的第一个字（pass: 的 p 是
+// 单词字符），止点哨兵照内容的最后一个字。止点不插在收尾记号后面：那里常是空格，换成一个非空白的字，会改变官方对别的写法
+// 的判断，例如 `"` 的收尾反引号连着后面的 "，本是一个因空格而不成立的 "` 开头。插在内容末尾，约束写法要求的“内容以
+// 非空白结尾”照旧成立，收尾记号前后的字都不变。认下的条件：官方认下的那一处，紧挨在前面的一串哨兵里有它的起点哨兵，
+// 它的内容以它的止点哨兵结尾。等宽与透传各跑一遍，互不插对方的哨兵：透传在等宽之前抽走，等宽认不认只看抽走以后的文字。
+async function probeInlineLiterals(
+	document: AsciidoctorBlock,
+	requests: readonly InlineLiteralProbeRequest[],
+): Promise<InlineLiteralProbeResult[]> {
+	const state = probeStates.get(document);
+	if (!state) {
+		throw new Error(
+			"probeInlineLiterals requires a document loaded by this adapter",
+		);
+	}
+	const root = official<Document>(document);
+	return inPlaybackOrder(document, requests, async (request) => {
+		const subs = probeSubstitutions(request);
+		const monospace = request.monospace.map(() => false);
+		const passthrough = request.passthrough.map(() => false);
+		let monospaceWithoutSource = 0;
+		if (
+			subs === undefined ||
+			2 * Math.max(request.monospace.length, request.passthrough.length) >
+				MAX_PROBE_INDEX
+		) {
+			return { monospace, passthrough, monospaceWithoutSource };
+		}
+		const probed = await substituteMarked(
+			state,
+			root,
+			request,
+			subs,
+			withSpanSentinels(request.text, request.monospace),
+			(node) =>
+				node.getType() === "monospaced" ? String(node.getText()) : undefined,
+		);
+		for (const { before, hit } of hitsAfterSentinels(
+			probed.output,
+			(codePoint) =>
+				codePoint >= MARKER_BASE
+					? probed.hits[codePoint - MARKER_BASE]
+					: undefined,
+		)) {
+			const candidate = endedCandidate(before, hit);
+			if (candidate === undefined) monospaceWithoutSource += 1;
+			else monospace[candidate] = true;
+		}
+
+		// 透传由官方在替换之前抽走（applySubs 开了 macros 时，substitutors.js 189 行），不经转换器：直接请这个节点抽一次，
+		// 抽走的记在节点自己的 passthroughs 里，读完退回原样。
+		const owner = request.owner as unknown as SubstitutingNode;
+		const kept = owner.passthroughs.length;
+		try {
+			const extracted = owner.extractPassthroughs(
+				withSpanSentinels(request.text, request.passthrough),
+			);
+			for (const { before, hit } of hitsAfterSentinels(
+				extracted,
+				(codePoint, at, codePoints) =>
+					codePoint === PASS_START
+						? passthroughText(owner, codePoints, at)
+						: undefined,
+			)) {
+				const candidate = endedCandidate(before, hit);
+				if (candidate !== undefined) passthrough[candidate] = true;
+			}
+		} finally {
+			owner.passthroughs.splice(kept);
+		}
+		return { monospace, passthrough, monospaceWithoutSource };
+	});
+}
+
+const PASS_START = 0x96;
+const PASS_END = 0x97;
+
+// 官方的占位符是 \u0096 编号 \u0097（substitutors.js 103-109 行），编号是 passthroughs 里的下标：交回那一条抽走的文字。
+function passthroughText(
+	owner: SubstitutingNode,
+	codePoints: readonly number[],
+	at: number,
+): string | undefined {
+	let digits = "";
+	let index = at + 1;
+	for (; index < codePoints.length; index += 1) {
+		const codePoint = codePoints[index] ?? 0;
+		if (codePoint < 0x30 || codePoint > 0x39) break;
+		digits += String.fromCodePoint(codePoint);
+	}
+	if (digits === "" || codePoints[index] !== PASS_END) {
+		return undefined;
+	}
+	const pass = owner.passthroughs[Number(digits)] as
+		| { text?: unknown }
+		| undefined;
+	return typeof pass?.text === "string" ? pass.text : undefined;
+}
+
+function withSpanSentinels(
+	text: string,
+	spans: readonly InlineLiteralSpan[],
+): string {
+	const sentinel = (id: number, beside: string) =>
+		String.fromCodePoint(
+			(wordCharacter.test(beside)
+				? WORD_SENTINEL_BASE
+				: NON_WORD_SENTINEL_BASE) + id,
+		);
+	const marks = spans.flatMap((span, index) => [
+		{
+			offset: span.start,
+			sentinel: sentinel(2 * index, [...text.slice(span.start)][0] ?? ""),
+		},
+		{
+			offset: span.contentEnd,
+			sentinel: sentinel(
+				2 * index + 1,
+				[...text.slice(0, span.contentEnd)].at(-1) ?? "",
+			),
+		},
+	]);
+	marks.sort((left, right) => left.offset - right.offset);
+	let marked = "";
+	let last = 0;
+	for (const mark of marks) {
+		marked += text.slice(last, mark.offset) + mark.sentinel;
+		last = mark.offset;
+	}
+	return marked + text.slice(last);
+}
+
+// 输出里每一处官方认下的东西（read 交回它记下的文字，不是时交回 undefined），连同紧挨在它前面的那一串哨兵的编号。
+function hitsAfterSentinels(
+	output: string,
+	read: (
+		codePoint: number,
+		at: number,
+		codePoints: readonly number[],
+	) => string | undefined,
+): { readonly before: number[]; readonly hit: string }[] {
 	const codePoints = [...output].map(
 		(character) => character.codePointAt(0) ?? 0,
 	);
+	const found: { before: number[]; hit: string }[] = [];
 	for (const [index, codePoint] of codePoints.entries()) {
-		if (codePoint < MARKER_BASE) {
-			continue;
+		const hit = read(codePoint, index, codePoints);
+		if (hit === undefined) continue;
+		const before: number[] = [];
+		for (let back = index - 1; back >= 0; back -= 1) {
+			const id = sentinelIndex(codePoints[back] ?? 0);
+			if (id === undefined) break;
+			before.push(id);
 		}
-		const hit = hits[codePoint - MARKER_BASE];
-		if (hit === undefined) {
-			continue;
-		}
-		found.push({ candidate: sentinelIndex(codePoints[index - 1] ?? 0), hit });
+		found.push({ before, hit });
 	}
 	return found;
+}
+
+// 前面那一串里有起点哨兵、内容以同一个候选的止点哨兵结尾：官方在这个位置认下了它，内容也在这里结束。
+function endedCandidate(
+	before: readonly number[],
+	content: string,
+): number | undefined {
+	const last = sentinelIndex([...content].at(-1)?.codePointAt(0) ?? 0);
+	if (last === undefined || last % 2 === 0) {
+		return undefined;
+	}
+	const candidate = (last - 1) / 2;
+	return before.includes(2 * candidate) ? candidate : undefined;
 }
 
 const wordCharacter = /^[\p{Alphabetic}\p{N}\p{Pc}]$/u;

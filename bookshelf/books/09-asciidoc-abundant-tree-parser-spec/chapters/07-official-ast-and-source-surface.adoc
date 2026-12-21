@@ -133,7 +133,7 @@ Occurrence 只来自官方读进块文字的行。官方按段落读文字时跳
 
 Section 标题与 floating_title 的标题文字做 macros 替换，标题行里的 xref 与锚点产生 occurrence，与块标题相同。标题文字从 `=` 标记之后算起。Section 标题里的 xref 属于这个 section 自己：投影成 RDF 时，它是从这个标题出发的边。Discrete 标题不是 section，它标题里的 xref 属于外层的 section。写成标题文字的自然引用（`+<<目标标题>>+`）与正文里一样交给官方解析。
 
-以上规则决定哪些文字收下 occurrence。xref 在这些文字里怎样认，见 xref:Xref 由官方认定[Xref 由官方认定]；anchor 由扫描器按 xref:Metadata、Xref、Anchor 与 Target[第 8 章] 的规则认。
+以上规则决定哪些文字收下 occurrence。xref 在这些文字里怎样认，见 xref:Xref 由官方认定[Xref 由官方认定]；anchor 与行内字面量（等宽与透传）的认法见 xref:Metadata、Xref、Anchor 与 Target[第 8 章]，与 xref 同一个机制。
 
 === Xref 由官方认定
 

@@ -15,6 +15,8 @@ export type {
 	HeadingInlineMetadataOccurrenceNode,
 	IncludeAttributes,
 	IncludeNode,
+	InlineLiteralOccurrenceNode,
+	InlineLiteralSyntax,
 	LineSpan,
 	ListingNode,
 	MetadataNode,

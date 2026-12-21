@@ -308,6 +308,7 @@ NOTE: Admonition paragraph.
 			targets: [],
 			xrefOccurrences: [],
 			anchorOccurrences: [],
+			inlineLiteralOccurrences: [],
 			headingInlineMetadataOccurrences: [],
 			toolDiagnostics: [],
 		};

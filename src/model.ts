@@ -214,6 +214,27 @@ export type AnchorOccurrenceNode = NodeBase & {
 	anchorScope?: "inline" | "block";
 };
 
+// 官方认下的一处行内等宽或透传（09 号书第 8 章 Inline Literal Occurrence）：等宽是 ` 与 ``，透传是其余几种。
+export type InlineLiteralSyntax =
+	| "`"
+	| "``"
+	| "+"
+	| "++"
+	| "+++"
+	| "$$"
+	| "pass:";
+
+export type InlineLiteralOccurrenceNode = NodeBase & {
+	kind: "inlineLiteral";
+	syntax: InlineLiteralSyntax;
+	// 从写法的第一个字（属性列表算在内）到最后一个分隔符。
+	raw: string;
+	sourceSpan?: SourceSpan;
+	// 去掉包装的那一截，坐标与 sourceSpan 在同一个文件里；回源不成时没有坐标。
+	content: { raw: string; sourceSpan?: SourceSpan };
+	containingSectionId?: string;
+};
+
 export type HeadingInlineMetadataOccurrenceNode = NodeBase & {
 	kind: "headingInlineMetadata";
 	syntax: "macro";
@@ -314,6 +335,7 @@ export type AbundantNode =
 	| MetadataNode
 	| XrefOccurrenceNode
 	| AnchorOccurrenceNode
+	| InlineLiteralOccurrenceNode
 	| HeadingInlineMetadataOccurrenceNode
 	| TargetNode
 	| TitleNode
@@ -332,6 +354,7 @@ export type AbundantDocument = {
 	targets: TargetNode[];
 	xrefOccurrences: XrefOccurrenceNode[];
 	anchorOccurrences: AnchorOccurrenceNode[];
+	inlineLiteralOccurrences: InlineLiteralOccurrenceNode[];
 	headingInlineMetadataOccurrences: HeadingInlineMetadataOccurrenceNode[];
 	toolDiagnostics: ToolDiagnostic[];
 	// literal mode：文件里每一条预处理指令，按行号排。

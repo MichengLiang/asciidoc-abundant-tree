@@ -44,6 +44,7 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 * 离散标题节点：每个 `floating_title`（`[discrete]`、`[float]`）交一个 `discreteHeading` 节点，留在它所在的块序列里，与别的块一样，不成容器。字段是 `title`（官方的原始标题，末尾的锚点不算）、`line`（标题行）、`ids`（同节的规则：官方认下的 metadata ID 加标题末尾的 `[[id]]`；官方生成的不放）、`metadata`（与节相同）、`span` 与 `source`（从 metadata 到标题行）。没写 ID 的也交：读者要登记离散标题的标题原文。带 ID 的照旧另登记为目标。
 * 文档上的 `directives`：每一条预处理指令的行号（`line`）、种类（`name`：`ifdef`、`ifndef`、`ifeval`、`endif`、`include`）、原文（`raw`）与坐标（`sourceSpan`，只盖原文那一截），按行号排；`name` 为 `include` 的另带 `target` 与 `attributes`，与 `include` 节点相同。单行的条件指令在同一行记两条：条件指令盖整行，方括号里的 `include` 只盖它自己。没有生效的 `:leveloffset:` 条目也在这里，`name` 是 `leveloffset`。
 * 描述列表留在节的子块里，不摘成 `descriptionMetadata`：“标题下第一个描述列表是字段”是读者的约定，由读者照它自己的规则读。条目的术语（原文与坐标）、说明的文字坐标与挂上来的块都在。条目的 `span` 到官方为这个条目读进的最后一行：说明的文字（`textSourceRange`）与挂上来、嵌在里面的块（`sourceRange`），取其中最后的一行。无序、有序列表不投影成节点，嵌在说明里的列表（`键:: 第一行` 下面的 `* 甲`、`* 乙`）只能从条目的 `span` 看出来：读者从说明的第一个字切到 `span` 末行的行尾，就是这个条目写下的全部。
+* 行内字面量照第 8 章「Inline Literal Occurrence」，`raw` 与 `content` 照写下的字：读者遮住正文里引述的原话、取字段值里去掉包装的几项，都用它。
 * 交叉引用与锚点照第 7、8 章：扫描器给位置，官方确认，`raw` 与目标照写下的字。哪些文字收下它们，按官方节点实际的替换列表：listing、literal 块用 `subs` 打开了 macros 时，块里的 xref 也收（第 7 章「Inline 扫描边界」）。列表项里的锚点照官方转换时的认法：`[bibliography]` 写在引入这个文件的地方时，这个文件自己读到的是普通列表，`[[[id]]]` 官方转换成 `[` 加锚点 `id` 加 `]`，它是一个行内锚点（第 8 章「Anchor Occurrence」）。
 
 交出的字只取自三处：补丁记下的 metadata 原行、官方的原始标题、源文本里的一截。官方求过值的字段（转换过的标题、替换过的属性值、生成的 ID、`refid`）不当作写下的字交出。由此：

@@ -188,6 +188,7 @@ function externalOnlyDocument(): AbundantDocument {
 		targets: [],
 		xrefOccurrences: [],
 		anchorOccurrences: [],
+		inlineLiteralOccurrences: [],
 		headingInlineMetadataOccurrences: [],
 		toolDiagnostics: [],
 	};

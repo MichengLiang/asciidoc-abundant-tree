@@ -550,6 +550,7 @@ function baseDocument(): AbundantDocument {
 		targets: [],
 		xrefOccurrences: [],
 		anchorOccurrences: [],
+		inlineLiteralOccurrences: [],
 		headingInlineMetadataOccurrences: [],
 		toolDiagnostics: [],
 	};

@@ -173,7 +173,7 @@ export function finishXrefOccurrences(
 	return recovered.sort(compareSourceSpans);
 }
 
-function recoverSourceAwareInlineOrigins<
+export function recoverSourceAwareInlineOrigins<
 	T extends {
 		raw: string;
 		sourceSpan?: SourceSpan;
@@ -374,7 +374,7 @@ function assignContainingSectionIds(
 	}
 }
 
-function compareSourceSpans(
+export function compareSourceSpans(
 	left: { sourceSpan?: SourceSpan },
 	right: { sourceSpan?: SourceSpan },
 ): number {
@@ -843,9 +843,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object";
 }
 
-function dedupeOccurrences<T extends { raw: string; sourceSpan?: SourceSpan }>(
-	occurrences: T[],
-): T[] {
+export function dedupeOccurrences<
+	T extends { raw: string; sourceSpan?: SourceSpan },
+>(occurrences: T[]): T[] {
 	const seen = new Set<string>();
 	const result: T[] = [];
 	for (const occurrence of occurrences) {

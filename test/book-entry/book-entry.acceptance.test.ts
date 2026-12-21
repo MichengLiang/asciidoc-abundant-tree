@@ -60,6 +60,7 @@ describe("book-entry source-mapped logical document contract", () => {
 				},
 			],
 			anchorOccurrences: [],
+			inlineLiteralOccurrences: [],
 			headingInlineMetadataOccurrences: [],
 			toolDiagnostics: [],
 		};

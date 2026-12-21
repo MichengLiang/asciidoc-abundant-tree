@@ -116,6 +116,12 @@ Metadata raw 是 source layer 事实。解析器不得丢弃 raw metadata 后只
 
 Anchor occurrence 与 target catalog entry 是不同投影。anchor occurrence 产生 target fact，且 occurrence 仍然保留其源文本位置。
 
+=== Inline Literal Occurrence
+
+`InlineLiteralOccurrenceNode` 表示源文档中官方认下的一处行内等宽或透传：作者把这段文字当作原样的字写下，不让它再被读成别的东西。
+
+它保存 syntax、raw、sourceSpan、content、containingSectionId 与 source。`content` 是去掉包装的那一截，带自己的 raw 与 sourceSpan。哪些写法、怎样认，见 xref:Metadata、Xref、Anchor 与 Target[第 8 章] Inline Literal Occurrence。
+
 === Target
 
 `TargetNode` 表示当前 source document 内可被引用的本地 target。

@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
+## Unreleased
+
+### Added
+
+- `inlineLiteralOccurrences` on every document, in every mode: each inline monospace (`` `text` ``, ` ``text`` `) and inline passthrough (`+text+`, `++text++`, `+++text+++`, `$$text$$`, `pass:[text]`) Asciidoctor recognizes, with its `syntax`, the written `raw` and `sourceSpan`, and `content`, the unwrapped text with its own `raw` and `sourceSpan`. A reader that hands prose to another convention can hide quoted text with it, and take the unwrapped value of a field written as a literal. Recognition is Asciidoctor's, as for xrefs and anchors: the scanner proposes candidates with Asciidoctor 4.4.0's own patterns, and a candidate counts only when the probe sees Asciidoctor start it at its start sentinel and end its content at its end sentinel. Monospace Asciidoctor recognizes that no candidate matches is reported as `inline-literal.without-source` instead of being guessed (book 09, chapter 8).
+
+Every document now carries `inlineLiteralOccurrences` (often empty) in JSON. Read in literal mode, the 339 `.adoc` files of quire's and aat's own bookshelves give documents identical to 0.9.3 apart from the new field, with 7783 occurrences, each `sourceSpan` and `content.sourceSpan` covering exactly its text, and no `inline-literal.without-source`.
+
 ## 0.9.3 - 2026-12-10
 
 ### Fixed

@@ -236,7 +236,10 @@ export function addressOf(
 	return { selector: expandedTarget };
 }
 
-function positionAt(region: XrefProbeRegion, offset: number): SourcePosition {
+export function positionAt(
+	region: XrefProbeRegion,
+	offset: number,
+): SourcePosition {
 	let segmentStart = 0;
 	for (const segment of region.segments) {
 		const length = segment.endIndex - segment.startIndex;

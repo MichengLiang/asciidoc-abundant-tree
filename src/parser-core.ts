@@ -11,6 +11,7 @@ import {
 } from "./binding-merge";
 import { attachHeadingDescriptionMetadata } from "./heading-description-metadata";
 import { documentTitleIds } from "./heading-ids";
+import { recognizeInlineLiteralOccurrences } from "./inline-literal-recognition";
 import {
 	alignLiteralSourceLocations,
 	finishLiteralReading,
@@ -93,6 +94,14 @@ export async function parseAsciidoctorDocument(
 		anchors: sourceSurfaces.anchorOccurrences,
 		toolDiagnostics: sourceSurfaces.toolDiagnostics,
 	});
+	const inlineLiteralOccurrences = await recognizeInlineLiteralOccurrences({
+		adapter: input.adapter,
+		officialDocument: input.officialDocument,
+		lineTable: input.lineTable,
+		regions: sourceSurfaces.xrefRegions,
+		sectionByLine: sourceSurfaces.sectionByLine,
+		toolDiagnostics: sourceSurfaces.toolDiagnostics,
+	});
 	// literal mode 的标题照写下的字，不展开属性引用。
 	if (!input.literal) {
 		await expandHeadlineAttributes(input, sourceSurfaces.headlineExpansions);
@@ -158,6 +167,7 @@ export async function parseAsciidoctorDocument(
 		targets: officialProjection.targets,
 		xrefOccurrences,
 		anchorOccurrences,
+		inlineLiteralOccurrences,
 		headingInlineMetadataOccurrences:
 			sourceSurfaces.headingInlineMetadataOccurrences,
 		toolDiagnostics: sourceSurfaces.toolDiagnostics,

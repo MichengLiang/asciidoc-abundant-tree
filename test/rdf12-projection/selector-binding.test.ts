@@ -197,6 +197,7 @@ function duplicateDocument(): AbundantDocument {
 		targets: [],
 		xrefOccurrences: [],
 		anchorOccurrences: [],
+		inlineLiteralOccurrences: [],
 		headingInlineMetadataOccurrences: [],
 		toolDiagnostics: [],
 	};
@@ -266,6 +267,7 @@ function ambiguousTargetAliasDocument(): AbundantDocument {
 		],
 		xrefOccurrences: [],
 		anchorOccurrences: [],
+		inlineLiteralOccurrences: [],
 		headingInlineMetadataOccurrences: [],
 		toolDiagnostics: [],
 	};
@@ -324,6 +326,7 @@ function repeatedAliasDocument(): AbundantDocument {
 		],
 		xrefOccurrences: [],
 		anchorOccurrences: [],
+		inlineLiteralOccurrences: [],
 		headingInlineMetadataOccurrences: [],
 		toolDiagnostics: [],
 	};
@@ -360,6 +363,7 @@ function xrefDisplayDocument(): AbundantDocument {
 		targets: [],
 		xrefOccurrences: [],
 		anchorOccurrences: [],
+		inlineLiteralOccurrences: [],
 		headingInlineMetadataOccurrences: [],
 		toolDiagnostics: [],
 	};

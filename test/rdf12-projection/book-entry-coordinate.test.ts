@@ -406,6 +406,7 @@ function bookEntryPayloadDocument(): AbundantDocument {
 		targets: [],
 		xrefOccurrences: [],
 		anchorOccurrences: [],
+		inlineLiteralOccurrences: [],
 		headingInlineMetadataOccurrences: [],
 		toolDiagnostics: [],
 	};
@@ -450,6 +451,7 @@ function bookEntryXrefWithoutOriginDocument(): AbundantDocument {
 		targets: [],
 		xrefOccurrences: [],
 		anchorOccurrences: [],
+		inlineLiteralOccurrences: [],
 		headingInlineMetadataOccurrences: [],
 		toolDiagnostics: [],
 	};

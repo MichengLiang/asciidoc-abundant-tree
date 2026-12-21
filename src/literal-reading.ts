@@ -130,6 +130,7 @@ export function finishLiteralReading(
 		...literalDocument.targets,
 		...literalDocument.xrefOccurrences,
 		...literalDocument.anchorOccurrences,
+		...literalDocument.inlineLiteralOccurrences,
 		...literalDocument.headingInlineMetadataOccurrences,
 	]) {
 		relabel(node);

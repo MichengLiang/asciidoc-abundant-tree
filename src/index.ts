@@ -22,6 +22,8 @@ export type {
 	IncludeResolution,
 	IncludeResolver,
 	IncludeResolverRequest,
+	InlineLiteralOccurrenceNode,
+	InlineLiteralSyntax,
 	LineSpan,
 	ListingNode,
 	MetadataNode,
