@@ -106,7 +106,7 @@ export async function parseAsciidoctorDocument(
 	if (!input.literal) {
 		await expandHeadlineAttributes(input, sourceSurfaces.headlineExpansions);
 	}
-	const titleSource = sourceSurfaces.titleSource;
+	const { titleSource, titleSpans } = sourceSurfaces;
 	const titleText = input.literal ? "" : await documentTitleText(input);
 	const titleIdentity = documentTitleIdentity(input, attributeLists);
 	const officialProjection = projectOfficialDocument({
@@ -156,6 +156,7 @@ export async function parseAsciidoctorDocument(
 			kind: "title",
 			text: titleText,
 			...titleIdentity,
+			...titleSpans,
 			...(titleSource ? { source: titleSource } : {}),
 			asciidoctor: definedObject({
 				context: input.officialDocument.getContext?.(),
@@ -180,6 +181,7 @@ export async function parseAsciidoctorDocument(
 			attributeLists,
 			literal: input.literal,
 			titleSource,
+			titleSpans,
 			directives: literalDirectives,
 		});
 	}

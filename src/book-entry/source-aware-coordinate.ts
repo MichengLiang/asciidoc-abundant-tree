@@ -386,6 +386,28 @@ export function recoverSourceAwareTitleSpan(
 	return recovered.ok ? recovered.sourceSpan : undefined;
 }
 
+// 标题自己占的行在源文件里是哪几行。两行式标题的下划线来自别的文件时，没有一个文件装得下它，不给。
+export function recoverSourceAwareHeadingSpan(
+	document: SourceAwareLogicalDocument,
+	logicalHeadingSpan: LineSpan,
+): LineSpan | undefined {
+	const first = document.lines[logicalHeadingSpan.startLine - 1];
+	const last = document.lines[logicalHeadingSpan.endLine - 1];
+	if (
+		!first ||
+		!last ||
+		!hasOrigin(first) ||
+		!hasOrigin(last) ||
+		first.origin.absolutePath !== last.origin.absolutePath
+	) {
+		return undefined;
+	}
+	return {
+		startLine: first.origin.sourceLine,
+		endLine: last.origin.sourceLine,
+	};
+}
+
 function recoverSourceAwareSpan(
 	document: SourceAwareLogicalDocument,
 	logicalSourceSpan: SourceSpan,

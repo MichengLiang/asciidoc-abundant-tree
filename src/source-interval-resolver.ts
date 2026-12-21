@@ -1,4 +1,7 @@
-import { isLiteralIncludeBlock } from "./asciidoctor-adapter";
+import {
+	type AsciidoctorBlock,
+	isLiteralIncludeBlock,
+} from "./asciidoctor-adapter";
 import {
 	type AttributeListReadings,
 	type MetadataSurface,
@@ -38,6 +41,7 @@ export type SourceInterval = {
 	discardedSpan?: LineSpan;
 	span: LineSpan;
 	sourceSpan?: SourceSpan;
+	headingSpan?: LineSpan;
 	titleSpan?: SourceSpan;
 	diagnostics: ToolDiagnostic[];
 	// 内容里的行注释（行首 `//`、不是 `///`）是文字。官方按段落读文字时跳过它们（parser.js 1064、1517 行）；
@@ -130,7 +134,11 @@ export function resolveSourceInterval(
 		description?.span ??
 		contentSpanForContext(surface, span);
 	const sourceSpan = sourceSpanFromLineSpan(sourceTable, span);
-	const titleSpan = titleSpanForSurface(surface, sourceTable);
+	const headingSpan =
+		surface.context === "section"
+			? headingLineSpan(surface.block, blockStartLine)
+			: undefined;
+	const titleSpan = headingSpan && titleTextSpan(sourceTable, headingSpan);
 	const contentSourceSpan = description
 		? descriptionSourceSpan(description, sourceTable, lineTable)
 		: undefined;
@@ -148,6 +156,7 @@ export function resolveSourceInterval(
 			? { discardedSpan: description.discardedSpan }
 			: {}),
 		...(sourceSpan ? { sourceSpan } : {}),
+		...(headingSpan ? { headingSpan } : {}),
 		...(titleSpan ? { titleSpan } : {}),
 		...(readsLineComments ? { readsLineComments: true as const } : {}),
 	};
@@ -404,19 +413,31 @@ function sourceContentSpanForContext(
 	return endLine === undefined ? undefined : { startLine, endLine };
 }
 
-function titleSpanForSurface(
-	surface: OfficialBlockSurface,
+// 标题自己占的行（09 号书第 5 章）：读到哪一行由官方说（出处补丁的 sourceRange.headingEnd）。owner 是节或文档头。
+export function headingLineSpan(
+	owner: AsciidoctorBlock,
+	headingLine: number,
+): LineSpan {
+	return {
+		startLine: headingLine,
+		endLine: owner.sourceRange?.headingEnd?.line ?? headingLine,
+	};
+}
+
+// 标题文字到标题第一行的末尾。占两行的，第一行全是文字；占一行的，文字在记号与空白之后。
+export function titleTextSpan(
 	lineTable: LineTable,
+	headingSpan: LineSpan,
 ): SourceSpan | undefined {
-	if (surface.context !== "section" || surface.sourceLine === undefined) {
-		return undefined;
-	}
-	const line = lineText(lineTable, surface.sourceLine);
-	const marker = /^(=+)\s+/u.exec(line)?.[0];
-	if (!marker) {
-		return undefined;
-	}
-	return spanForLineText(lineTable, surface.sourceLine, marker.length + 1);
+	const { startLine, endLine } = headingSpan;
+	const marker =
+		endLine > startLine
+			? ""
+			: /^[=#]+\s+/u.exec(lineText(lineTable, startLine))?.[0];
+	// 占一行却没有记号：官方的坐标没有落在标题上，不猜文字在哪里。
+	return marker === undefined
+		? undefined
+		: spanForLineText(lineTable, startLine, marker.length + 1);
 }
 
 function isDelimitedContext(context: string | undefined): boolean {

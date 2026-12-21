@@ -1,6 +1,7 @@
 import type { AsciidoctorBlock } from "./asciidoctor-adapter";
 import type { SourceAwareLogicalDocument } from "./book-entry/line-origin-model";
 import {
+	recoverSourceAwareHeadingSpan,
 	recoverSourceAwareSectionSourceLayer,
 	recoverSourceAwareSourceLayer,
 	recoverSourceAwareTitleSpan,
@@ -14,6 +15,7 @@ import {
 import type {
 	AnchorOccurrenceNode,
 	HeadingInlineMetadataOccurrenceNode,
+	LineSpan,
 	SectionNode,
 	SourceLayer,
 	SourceSpan,
@@ -27,8 +29,10 @@ import type { OfficialBlockSurface } from "./official-block-walker";
 import { walkOfficialBlocks } from "./official-block-walker";
 import type { SourceIdentityApi } from "./source-identity";
 import {
+	headingLineSpan,
 	resolveSourceInterval,
 	type SourceInterval,
+	titleTextSpan,
 } from "./source-interval-resolver";
 import {
 	definedSourceSpan,
@@ -40,6 +44,8 @@ import {
 } from "./source-lines";
 import type { XrefProbeRegion } from "./xref-recognition";
 
+export type HeadingSpans = Pick<SectionNode, "headingSpan" | "titleSpan">;
+
 export type SourceSurfaces = {
 	blockSurfaces: OfficialBlockSurface[];
 	intervalByBlock: WeakMap<AsciidoctorBlock, SourceInterval>;
@@ -50,6 +56,8 @@ export type SourceSurfaces = {
 	headlineExpansions: HeadlineExpansion[];
 	// 文档标题的标题切片；没有标题行时没有。
 	titleSource: SourceLayer | undefined;
+	// 文档标题自己占的行与标题文字的位置，与节的同一种算法；没有标题行时是空的。
+	titleSpans: HeadingSpans;
 	// 收下 xref 的官方节点与文字区域，交给 xref-recognition 由官方认定。
 	xrefRegions: XrefProbeRegion[];
 	anchorOccurrences: AnchorOccurrenceNode[];
@@ -153,20 +161,24 @@ export function projectSourceSurfaces(options: {
 		}
 	}
 
-	const { sections, sectionByBlock, headlineExpansions, titleSource } =
-		buildSectionSurfaces(
-			blockSurfaces,
-			intervalByBlock,
-			options.lineTable,
-			toolDiagnostics,
-			sourceAwareDocument,
-			documentTitleLine(options.officialDocument),
-			officialMetadata(
-				options.lineTable,
-				options.officialDocument.getHeader?.() ?? {},
-				options.attributeLists,
-			).at(0)?.line,
-		);
+	const header = options.officialDocument.getHeader?.() ?? {};
+	const titleLine = documentTitleLine(options.officialDocument);
+	const {
+		sections,
+		sectionByBlock,
+		headlineExpansions,
+		titleSource,
+		titleSpans,
+	} = buildSectionSurfaces(
+		blockSurfaces,
+		intervalByBlock,
+		options.lineTable,
+		toolDiagnostics,
+		sourceAwareDocument,
+		titleLine === undefined ? undefined : headingLineSpan(header, titleLine),
+		officialMetadata(options.lineTable, header, options.attributeLists).at(0)
+			?.line,
+	);
 	const sectionByLine = mapSectionScope(
 		blockSurfaces,
 		sectionByBlock,
@@ -191,6 +203,7 @@ export function projectSourceSurfaces(options: {
 		sections,
 		headlineExpansions,
 		titleSource,
+		titleSpans,
 		xrefRegions,
 		anchorOccurrences,
 		headingInlineMetadataOccurrences,
@@ -265,7 +278,7 @@ function buildSectionSurfaces(
 	lineTable: LineTable,
 	toolDiagnostics: ToolDiagnostic[],
 	sourceAwareDocument: SourceAwareLogicalDocument | undefined,
-	titleLine: number | undefined,
+	titleHeadingSpan: LineSpan | undefined,
 	// 文档标题前的 metadata（文档头读掉的）从哪一行起；标题切片从这里起，与节相同。
 	titleMetadataStartLine: number | undefined,
 ): {
@@ -273,6 +286,7 @@ function buildSectionSurfaces(
 	sectionByBlock: WeakMap<AsciidoctorBlock, SectionNode>;
 	headlineExpansions: HeadlineExpansion[];
 	titleSource: SourceLayer | undefined;
+	titleSpans: HeadingSpans;
 } {
 	const sections: SectionNode[] = [];
 	const headlineExpansions: HeadlineExpansion[] = [];
@@ -323,6 +337,22 @@ function buildSectionSurfaces(
 		);
 	};
 
+	const authoredSpans = (spans: HeadingSpans): HeadingSpans =>
+		sourceAwareDocument
+			? (definedObject({
+					headingSpan:
+						spans.headingSpan &&
+						recoverSourceAwareHeadingSpan(
+							sourceAwareDocument,
+							spans.headingSpan,
+						),
+					titleSpan: recoverSourceAwareTitleSpan(
+						sourceAwareDocument,
+						spans.titleSpan,
+					),
+				}) as HeadingSpans)
+			: spans;
+
 	for (const surface of blockSurfaces) {
 		if (surface.context !== "section") {
 			continue;
@@ -360,10 +390,9 @@ function buildSectionSurfaces(
 				});
 		const sectionLine = sourceLayer.line ?? sourceLine;
 		const sectionSpan = sourceLayer.span ?? interval.span;
-		const titleSpan =
-			sourceAwareDocument && slice.ok
-				? recoverSourceAwareTitleSpan(sourceAwareDocument, interval.titleSpan)
-				: interval.titleSpan;
+		const { headingSpan, titleSpan } = slice.ok
+			? authoredSpans(interval)
+			: interval;
 		const metadata = interval.metadata;
 		const ids = metadata.flatMap((entry) => entry.ids);
 		const officialId = surface.id;
@@ -380,6 +409,7 @@ function buildSectionSurfaces(
 			title: surface.block.rawTitle ?? surface.title ?? "",
 			line: sectionLine,
 			span: sectionSpan,
+			headingSpan,
 			titleSpan,
 			idOrigin,
 			metadata: metadata.map((entry) => entry.node),
@@ -401,12 +431,12 @@ function buildSectionSurfaces(
 	}
 
 	const title =
-		titleLine === undefined
+		titleHeadingSpan === undefined
 			? undefined
 			: sliceOf(
-					titleLine,
-					titleMetadataStartLine ?? titleLine,
-					spanForLineText(lineTable, titleLine, 1),
+					titleHeadingSpan.startLine,
+					titleMetadataStartLine ?? titleHeadingSpan.startLine,
+					spanForLineText(lineTable, titleHeadingSpan.startLine, 1),
 				);
 	if (title && !title.ok) {
 		toolDiagnostics.push(title.diagnostic);
@@ -416,6 +446,15 @@ function buildSectionSurfaces(
 		sectionByBlock,
 		headlineExpansions,
 		titleSource: title?.ok ? title.sourceLayer : undefined,
+		titleSpans:
+			title?.ok && titleHeadingSpan
+				? authoredSpans(
+						definedObject({
+							headingSpan: titleHeadingSpan,
+							titleSpan: titleTextSpan(lineTable, titleHeadingSpan),
+						}) as HeadingSpans,
+					)
+				: {},
 	};
 }
 

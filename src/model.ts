@@ -78,6 +78,9 @@ export type TitleNode = NodeBase & {
 	ids?: string[];
 	// 官方读文档头之前确认读掉的 metadata 行。
 	metadata?: MetadataNode[];
+	// 与节的相同；没有标题行时（标题来自 doctitle 属性等）没有。
+	headingSpan?: LineSpan;
+	titleSpan?: SourceSpan;
 };
 
 export type MetadataNode = NodeBase & {
@@ -103,6 +106,8 @@ export type SectionNode = NodeBase & {
 	title: string;
 	line?: number;
 	span?: LineSpan;
+	// 标题自己占的行，不含上方的 metadata：两行式标题两行，含下划线那一行。
+	headingSpan?: LineSpan;
 	titleSpan?: SourceSpan;
 	idOrigin: "source" | "asciidoctor-generated" | "unknown";
 	metadata?: MetadataNode[];

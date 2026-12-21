@@ -61,6 +61,8 @@ export type AsciidoctorBlock = {
 		end: { file: string | null; line: number } | null;
 		// 分隔块：官方在锚点行认下的闭合分隔符（Parser.isDelimitedBlock）；不是分隔块时为 null。
 		terminator?: string | null;
+		// 节与文档头：官方读标题读掉的最后一行，两行式标题是下划线那一行。
+		headingEnd?: { file: string | null; line: number } | null;
 	};
 	// 列表条目上：并进条目文字的那个段落的范围（并进以后它不再是子块）。
 	textSourceRange?: {

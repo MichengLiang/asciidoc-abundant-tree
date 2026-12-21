@@ -15,7 +15,7 @@ index a9ec7776524186a460fd62d2ae64ea783e3ca27f..5798628d77ae521301c62ff501453338
        !this._text || this._text.length === 0 ? src : `${this._text}${LF}${src}`
    }
 diff --git a/src/parser.js b/src/parser.js
-index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6e84b7963 100644
+index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..ea52a1f70ffa338523c51f31aa6ca1bc1c57de37 100644
 --- a/src/parser.js
 +++ b/src/parser.js
 @@ -17,7 +17,7 @@ import { Table } from './table.js'
@@ -83,7 +83,16 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
      if (implicitDoctitle && (blockAttrs.title || blockAttrs.style)) {
        docAttrs.authorcount = 0
        return document.finalizeHeader(blockAttrs, false)
-@@ -211,6 +246,13 @@ export class Parser {
+@@ -193,6 +228,8 @@ export class Parser {
+       const sourceLocation = document.sourcemap ? reader.cursor : null
+       const [l0SectionId, , l0SectionTitle, , atx] =
+         await Parser.parseSectionTitle(reader, document)
++      // aat-trace：官方为标题读掉的最后一行：两行式标题是下划线那一行。
++      const headingEnd = reader.lastContentOrigin
+       document.id = l0SectionId
+       let finalSectTitle = l0SectionTitle
+ 
+@@ -211,6 +248,14 @@ export class Parser {
  
        if (sourceLocation && document.header) {
          document.header.sourceLocation = sourceLocation
@@ -93,11 +102,12 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
 +          metadata: takeMetadataLines(blockAttrs),
 +          start: null,
 +          end: null,
++          headingEnd,
 +        }
        }
  
        if (!atx) document.setAttribute('compat-mode')
-@@ -232,7 +274,14 @@ export class Parser {
+@@ -232,7 +277,14 @@ export class Parser {
  
        const modifiedAttrs = document._attributesModified
        modifiedAttrs.delete('doctitle')
@@ -113,7 +123,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
  
        if (modifiedAttrs.has('doctitle')) {
          const val = docAttrs.doctitle
-@@ -453,7 +502,16 @@ export class Parser {
+@@ -453,7 +505,18 @@ export class Parser {
      } else {
        document = parent.document
        book = document.doctype === 'book'
@@ -126,11 +136,13 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
 +        start: reader._shifted[headingFrom]?.origin ?? null,
 +        // 节到哪里结束是 aat 的约定（一节铺到下一节的 metadata 之前），官方不定。
 +        end: null,
++        // 官方为标题读掉的最后一行：两行式标题是下划线那一行。initializeSection 读完标题还读掉了后面的空行，不算。
++        headingEnd: reader.lastContentOrigin,
 +      }
        const title = attributes.title
        attributes = title ? { title } : {}
        currentLevel = section.level
-@@ -642,7 +700,9 @@ export class Parser {
+@@ -642,7 +705,9 @@ export class Parser {
        }
      }
  
@@ -141,7 +153,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
    }
  
    /**
-@@ -676,6 +736,7 @@ export class Parser {
+@@ -676,6 +741,7 @@ export class Parser {
          )
        ) {
          await reader.readLine()
@@ -149,7 +161,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
          if ((await reader.skipBlankLines()) == null) return null
        }
      }
-@@ -687,6 +748,8 @@ export class Parser {
+@@ -687,6 +753,8 @@ export class Parser {
      reader.mark()
      const thisLine = await reader.readLine()
      if (thisLine === undefined) return null
@@ -158,7 +170,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
      const docAttrs = document.attributes
      let style = attributes[1] ?? null
      let block = null,
-@@ -996,6 +1059,8 @@ export class Parser {
+@@ -996,6 +1064,8 @@ export class Parser {
            } else if ('sectids' in docAttrs) {
              await block.precomputeTitle()
              block.id = Section.generateId(block.title, document)
@@ -167,7 +179,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
            }
            block.level = floatLevel
            break
-@@ -1109,6 +1174,9 @@ export class Parser {
+@@ -1109,6 +1179,9 @@ export class Parser {
                while (mapped.length > 0 && mapped[mapped.length - 1] === '')
                  mapped.pop()
              }
@@ -177,7 +189,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
              attributes.style = 'quote'
              const Rdr = Reader
              block = await Parser.buildBlock(
-@@ -1432,7 +1500,16 @@ export class Parser {
+@@ -1432,7 +1505,16 @@ export class Parser {
  
      if (!block) return null
  
@@ -195,7 +207,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
      if (attributes.title != null) {
        const blockTitle = attributes.title
        block.title = blockTitle
-@@ -2033,6 +2110,7 @@ export class Parser {
+@@ -2033,6 +2115,7 @@ export class Parser {
      hasText = true
    ) {
      const buffer = []
@@ -203,7 +215,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
      let continuation = 'inactive'
      let withinNestedList = false
      let detachedContinuation = null
-@@ -2253,6 +2331,7 @@ export class Parser {
+@@ -2253,6 +2336,7 @@ export class Parser {
        }
      }
  
@@ -211,7 +223,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
      return buffer
    }
  
-@@ -2342,6 +2421,8 @@ export class Parser {
+@@ -2342,6 +2426,8 @@ export class Parser {
        // footnotes, etc.).
        await section.precomputeTitle()
        section.id = id = Section.generateId(section.title, document)
@@ -220,7 +232,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
      }
  
      if (id && !document.register('refs', [id, section])) {
-@@ -2779,6 +2860,7 @@ export class Parser {
+@@ -2779,6 +2865,7 @@ export class Parser {
        await Parser.parseBlockMetadataLine(reader, document, attributes, options)
      ) {
        await reader.readLine()
@@ -228,7 +240,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
        if ((await reader.skipBlankLines()) == null) break
      }
      return attributes
-@@ -2908,6 +2990,8 @@ export class Parser {
+@@ -2908,6 +2995,8 @@ export class Parser {
        if (!m) return false
        match = m
      }
@@ -237,7 +249,7 @@ index 2253eb74c28f3cb6d8c4369c49d6868f39b08948..db6c953fc54c19b2b11fb04929d346a6
  
      let value = match[2] ?? ''
      if (value === '' || value == null) {
-@@ -2929,6 +3013,16 @@ export class Parser {
+@@ -2929,6 +3018,16 @@ export class Parser {
        }
      }
  

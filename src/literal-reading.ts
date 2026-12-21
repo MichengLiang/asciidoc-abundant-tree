@@ -33,6 +33,7 @@ import {
 	sourceSpanForRange,
 	spanForLineText,
 } from "./source-lines";
+import type { HeadingSpans } from "./source-surfaces";
 import { addressOf } from "./xref-recognition";
 
 // literal mode 的收尾（09 号书第 13 章「交出什么」）：交出的字只取自补丁记下的 metadata 原行、官方的原始标题与源文本。
@@ -45,6 +46,7 @@ export function finishLiteralReading(
 		readonly attributeLists: AttributeListReadings;
 		readonly literal: LiteralLoad;
 		readonly titleSource: SourceLayer | undefined;
+		readonly titleSpans: HeadingSpans;
 		readonly directives: LiteralDirectives;
 	},
 ): AbundantDocument {
@@ -194,6 +196,7 @@ function literalTitle(
 		readonly lineTable: LineTable;
 		readonly attributeLists: AttributeListReadings;
 		readonly titleSource: SourceLayer | undefined;
+		readonly titleSpans: HeadingSpans;
 	},
 	readMetadata: (node: MetadataNode) => void,
 ): TitleNode | undefined {
@@ -216,6 +219,7 @@ function literalTitle(
 		line,
 		ids,
 		metadata: metadata.length > 0 ? metadata : undefined,
+		...input.titleSpans,
 		source: input.titleSource,
 		asciidoctor: definedObject({
 			context: input.officialDocument.getContext?.(),

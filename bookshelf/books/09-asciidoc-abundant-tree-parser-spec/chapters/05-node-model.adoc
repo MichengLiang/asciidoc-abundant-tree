@@ -26,9 +26,11 @@ Title 保存标题文本和可恢复的 source location。标题行取官方读�
 
 有标题行时，Title 另带 `metadata` 与 `ids`，与节同形。`metadata` 是官方读文档头之前确认读掉的 metadata 行（出处补丁的 `getHeader().sourceRange.metadata`，第 7 章）；`ids` 照官方读文档头的规则：标题末尾的 `\[[id]]` 官方总是摘下，metadata 里写了 ID 时文档的 ID 取后者（最后写下的那个，第 8 章），末尾那个就不是任何东西的 ID，没写时取末尾的（`parser.js` `parseDocumentHeader`）。官方不为文档生成 ID，有就是作者写下的，所以 Title 没有 `idOrigin`。文档的 ID 与节的一样进 target catalog（第 8 章），投影时是文档标题节点的 `aat:addressLabel`，metadata 给出标题的 `aat:metadataStartLine` 与 `aat:metadataEndLine`（06 号书第 2、3 章）。single-file、book-entry 与 literal 三种模式相同。
 
+有标题行时 Title 也带 `headingSpan` 与 `titleSpan`，含义与节的相同（见 <<Section>>）。
+
 === Section
 
-`SectionNode` 表示等号标题创建的标题作用域容器。
+`SectionNode` 表示标题创建的标题作用域容器：等号标题、Markdown 式的井号标题与两行式标题，照官方认下的。
 
 字段包括：
 
@@ -37,7 +39,8 @@ Title 保存标题文本和可恢复的 source location。标题行取官方读�
 * `title`：标题文本：官方读标题时留下的未经替换的文字（`rawTitle`），去掉了等号标记与末尾的锚点，再展开属性引用（06 号书第 2 章「Headline」）。两行式标题同样取第一行的文字。
 * `line`：标题行。
 * `span`：这一节的标题切片的行范围（06 号书第 3 章）：从标题的 metadata 起，到同一个源文件里下一个标题切片的起点之前，没有下一个时到文件里作者写下的最后一行。`source` 的 raw、span 与 sourceSpan 描述同一个切片。single-file 与 book-entry 含义相同：book-entry 下一节可能跨几个文件，只有切片在各自的文件里连续；整节有哪些内容由 `children` 表达，不由范围表达。
-* `titleSpan`：标题文本 source span。
+* `headingSpan`：标题自己占的行范围：等号或井号标题一行，两行式标题两行，含下划线那一行；不含上方的 metadata。它的下一行起是这一节的内容。标题占几行是官方读标题时的认定，解析器不在源行上另认一遍：出处补丁记下官方为这个标题读掉的最后一行（`sourceRange.headingEnd`，第 7 章「官方读进的范围」）。book-entry 里是标题所在的那个源文件的行；下划线那一行来自别的文件时不给。
+* `titleSpan`：标题文本 source span。等号或井号标题从记号与空白之后起，两行式标题从第一行的第一个字起，都到那一行的末尾：标题末尾的锚点与对称写法收尾的记号也在里面。
 * `idOrigin`：`source`、`asciidoctor-generated` 或 `unknown`。官方为没有 custom ID 的节生成 ID 时，出处补丁记下 `idGenerated`（第 11 章「带出处的 core」），这时是 `asciidoctor-generated`；其余有 ID 的都是作者写下的（标题前的 `[[id]]`、`[#id]`，或标题末尾的 `[[id]]`），是 `source`；没有 ID 是 `unknown`。discrete 标题的 ID 来源同样这样判断。
 * `metadata`：附着到标题的 metadata。
 * `descriptionMetadata`：标题下描述列表字段，见 <<Heading Description Metadata>>。
