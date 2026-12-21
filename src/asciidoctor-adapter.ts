@@ -357,6 +357,8 @@ export type LiteralDirective = {
 	readonly line: number;
 	readonly kind: string;
 	readonly text: string;
+	// 条件指令管着的行；中间一行也没有时 end 小于 start，写坏了不算数的没有这一项。
+	readonly governs?: { readonly start: number; readonly end: number | null };
 };
 
 export type OfficialLogMessage = {

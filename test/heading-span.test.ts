@@ -154,6 +154,27 @@ describe("the lines a heading takes", () => {
 		]);
 	});
 
+	it("leaves the lines out when the underline comes from another file", async () => {
+		const directory = join(dirname(writeFixture(".keep", "")), "heading-rule");
+		mkdirSync(directory, { recursive: true });
+		const book = writeFixture(
+			"heading-rule/book.adoc",
+			"= 书\n\nChapter\ninclude::rule.adoc[]\n\n正文\n",
+		);
+		writeFixture("heading-rule/rule.adoc", "-------\n");
+
+		const document = await parseAbundantTree({
+			sourcePath: book,
+			mode: "book-entry",
+			documentRoot: directory,
+		});
+
+		// 没有一个文件装得下这两行；标题文字在书里，位置照给。
+		expect(sections(document.children).map(spans)).toEqual([
+			["Chapter", undefined, [3, 1, 3, 8]],
+		]);
+	});
+
 	it("leaves both out when no title line is written", async () => {
 		const document = await parseAbundantTree({
 			sourcePath: writeFixture(

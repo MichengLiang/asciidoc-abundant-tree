@@ -5,7 +5,12 @@ import { writeFixture } from "./helpers";
 // 出处补丁的 literal 开关（09 号书第 11 章「带出处的 core」、第 13 章「开关」）：默认关，关着时读法不变；打开时只改预处理的
 // 三处（条件指令、include、:leveloffset:），记录挂在 document.literalDirectives 上。
 type LiteralDocument = Awaited<ReturnType<typeof load>> & {
-	literalDirectives?: { line: number; kind: string; text: string }[];
+	literalDirectives?: {
+		line: number;
+		kind: string;
+		text: string;
+		governs?: { start: number; end: number | null };
+	}[];
 };
 
 const source = [
@@ -64,7 +69,12 @@ describe("literal switch of the patched core", () => {
 				text: "include::literal-switch-attrs.adoc[]",
 			},
 			{ line: 5, kind: "leveloffset", text: ":leveloffset: +1" },
-			{ line: 9, kind: "ifdef", text: "ifdef::nowhere[]" },
+			{
+				line: 9,
+				kind: "ifdef",
+				text: "ifdef::nowhere[]",
+				governs: { start: 10, end: 10 },
+			},
 			{ line: 11, kind: "endif", text: "endif::[]" },
 			{
 				line: 13,

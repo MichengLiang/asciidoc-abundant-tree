@@ -300,6 +300,10 @@ export async function readLiteralDirectives(
 				directive.text,
 			),
 		};
+		const { start, end } = directive.governs ?? {};
+		if (start !== undefined && typeof end === "number" && end >= start) {
+			node.governs = { startLine: start, endLine: end };
+		}
 		const groups =
 			name === "include"
 				? includeDirectivePattern.exec(directive.text)?.groups

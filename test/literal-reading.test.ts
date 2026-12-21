@@ -316,6 +316,26 @@ describe("literal mode: discrete headings", () => {
 	});
 });
 
+describe("literal mode: logs", () => {
+	it.each([
+		["a list item", ["* 甲", "+", "----", "没闭合"], 3],
+		["a description", ["甲:: 乙", "+", "----", "没闭合"], 3],
+		["a markdown quote", ["段落", "", "> 引", ">", "> ----", "> 没闭合"], 5],
+	])("reports an unterminated block inside %s, not on the console", async (_where, lines, line) => {
+		const console = vi.spyOn(globalThis.console, "warn");
+		const document = await read(lines.join("\n"));
+
+		expect(console).not.toHaveBeenCalled();
+		console.mockRestore();
+		expect(
+			document.toolDiagnostics.map((entry) => [
+				entry.message,
+				entry.source?.start.line,
+			]),
+		).toContainEqual(["unterminated listing block", line]);
+	});
+});
+
 describe("literal mode: conditionals and leveloffset", () => {
 	it("reads both branches and records the directives without evaluating them", async () => {
 		const document = await read(
@@ -405,6 +425,169 @@ describe("literal mode: conditionals and leveloffset", () => {
 			["段落 xref:c[]", { startLine: 15, endLine: 15 }],
 		]);
 		expect(document.toolDiagnostics).toEqual([]);
+	});
+
+	// 一条条件指令管着哪几行：[行号, governs 的起止]，没有给的是 undefined。
+	async function governed(lines: string[]) {
+		const document = await read(lines.join("\n"));
+		return {
+			spans: document.directives?.map(({ line, governs }) => [
+				line,
+				governs && [governs.startLine, governs.endLine],
+			]),
+			logs: document.toolDiagnostics.map((entry) => [
+				entry.source?.start.line,
+				entry.message,
+			]),
+		};
+	}
+
+	it("says which lines a conditional governs", async () => {
+		expect(
+			await governed([
+				"ifdef::x[]",
+				"甲",
+				"",
+				"ifndef::Y[]",
+				"乙",
+				"endif::y[]",
+				'ifeval::["{x}" == "1"]',
+				"丙",
+				"endif::[]",
+				"endif::x[]",
+				"",
+				"ifdef::z[单行]",
+				"ifdef::z[include::a.adoc[]]",
+				"ifdef::x[]",
+				"endif::[]",
+				"",
+				":leveloffset: +1",
+				"",
+				"----",
+				"ifdef::x[]",
+				"代码",
+				"endif::[]",
+				"----",
+			]),
+		).toEqual({
+			spans: [
+				[1, [2, 9]],
+				[4, [5, 5]],
+				[6, undefined],
+				[7, [8, 8]],
+				[9, undefined],
+				[10, undefined],
+				[12, [12, 12]],
+				// 同一行两条：条件指令与方括号里的 include。
+				[13, [13, 13]],
+				[13, undefined],
+				[14, undefined],
+				[15, undefined],
+				[17, undefined],
+				[20, [21, 21]],
+				[22, undefined],
+			],
+			logs: [],
+		});
+	});
+
+	it("governs to the end of the file when it is never closed", async () => {
+		const { spans, logs } = await governed([
+			"ifdef::x[]",
+			"甲",
+			"ifdef::y[]",
+			"乙",
+			"",
+		]);
+
+		expect(spans).toEqual([
+			[1, [2, 4]],
+			[3, [4, 4]],
+		]);
+		expect(logs.map(([, message]) => message)).toEqual([
+			"detected unterminated preprocessor conditional directive: ifdef::x[]",
+			"detected unterminated preprocessor conditional directive: ifdef::y[]",
+		]);
+	});
+
+	it("does not let a conditional on the first line of a cell reach out of it", async () => {
+		// 官方拿一个只装这一行的读取器读单元格的第一行，它在那里没有收尾，管不到后面。
+		const { spans } = await governed([
+			"|===",
+			"a|ifdef::x[]",
+			"甲",
+			"endif::[]",
+			"|===",
+			"",
+			"后面",
+		]);
+
+		expect(spans).toEqual([
+			[2, undefined],
+			[4, undefined],
+		]);
+	});
+
+	it("pairs endif as Asciidoctor does and ignores malformed directives", async () => {
+		expect(
+			await governed([
+				"ifdef::a[]",
+				"ifdef::[]",
+				"甲",
+				"endif::b[]",
+				'ifeval::a["1" == "1"]',
+				"ifeval::[不成形]",
+				"乙",
+				"endif::a[]",
+				"endif::[]",
+			]),
+		).toEqual({
+			spans: [
+				// 目标对不上的、写坏的都不算数：第 1 行配到第 8 行。
+				[1, [2, 7]],
+				[2, undefined],
+				[4, undefined],
+				[5, undefined],
+				[6, undefined],
+				[8, undefined],
+				[9, undefined],
+			],
+			logs: [
+				[2, "malformed preprocessor directive - missing target: ifdef::[null]"],
+				[
+					4,
+					"mismatched preprocessor directive: endif::b[], expected endif::a[]",
+				],
+				[
+					5,
+					'malformed preprocessor directive - target not permitted: ifeval::a["1" == "1"]',
+				],
+				[
+					6,
+					"malformed preprocessor directive - invalid expression: ifeval::[不成形]",
+				],
+				[9, "unmatched preprocessor directive: endif::[]"],
+			],
+		});
+	});
+
+	it("does not nest a conditional that is written in a comment block", async () => {
+		expect(
+			await governed([
+				"ifdef::x[]",
+				"////",
+				"ifdef::y[]",
+				"////",
+				"甲",
+				"endif::[]",
+			]),
+		).toEqual({
+			spans: [
+				[1, [2, 5]],
+				[6, undefined],
+			],
+			logs: [],
+		});
 	});
 
 	it("records :leveloffset: and does not apply it", async () => {

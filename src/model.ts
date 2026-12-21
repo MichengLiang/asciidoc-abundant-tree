@@ -313,6 +313,9 @@ export type DirectiveNode = {
 	// name 为 include 时：写下的目标与方括号里的参数（同 IncludeNode）。listing、段落里的 include 没有节点，只有这一条。
 	target?: string;
 	attributes?: IncludeAttributes;
+	// name 为 ifdef、ifndef、ifeval 时：条件成立才在的那几行。单行的写法是它自己那一行；成块的到配对的 endif 的上一行，
+	// 没有收尾的到文件末尾。中间一行也没有的、写坏了官方不算数的没有。
+	governs?: LineSpan;
 };
 
 export type TextNode = NodeBase & {

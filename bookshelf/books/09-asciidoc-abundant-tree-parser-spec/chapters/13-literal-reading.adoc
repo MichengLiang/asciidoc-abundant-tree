@@ -10,16 +10,24 @@ single-file mode 交出的是 Asciidoctor 求值以后的结构：预处理在�
 
 出处补丁给 `load` 加一个选项 `literal`，默认关。打开时，`PreprocessorReader` 读行的那一处（`#processLineSync`）这样处理未转义的指令：
 
-* 条件指令（`ifdef`、`ifndef`、`ifeval`、`endif`）：记下行号与原文，从行流里拿走，不求值，不进入跳过的状态；两支的内容照常交给解析器。条件成立时 Asciidoctor 自己也这样拿走指令行。单行的写法（`ifdef::x[文字]`）照条件成立时的读法：这一行换成方括号里的文字；那段文字是 `include` 时，照下一条处理，记下的原文是方括号里的那一截。
+* 条件指令（`ifdef`、`ifndef`、`ifeval`、`endif`）：记下行号与原文，从行流里拿走；条件算出什么都不看，不进入跳过的状态；两支的内容照常交给解析器。条件成立时 Asciidoctor 自己也这样拿走指令行。成块的写法另记它管着的行（下一节）。单行的写法（`ifdef::x[文字]`）照条件成立时的读法：这一行换成方括号里的文字；那段文字是 `include` 时，照下一条处理，记下的原文是方括号里的那一截。
 * `include`：记下行号与原文，原样留在行流里，不展开。文档头里与文档标题之前的除外（下一节）。
 
 转义的指令、注释块里的行照官方的读法。`:leveloffset:` 属性条目记下，不生效：它唯一的用处是夹在 `include` 前后，`include` 不展开，它也就不该改这个文件里的层级。
 
-记录挂在 document 上（`literalDirectives`：每条 `{ line, kind, text }`，`kind` 是指令名或 `leveloffset`）。同一行可能被读取器读到两次（`save` 与恢复），同一行同一种只记一次。
+记录挂在 document 上（`literalDirectives`：每条 `{ line, kind, text }`，`kind` 是指令名或 `leveloffset`；条件指令另有 `governs`）。同一行可能被读取器读到两次（`save` 与恢复），同一行同一种只记一次。
 
 开关关着时读法不变，补丁只记录（第 11 章「带出处的 core」），官方 core 与补丁版 core 转出的 HTML 逐字节相同照旧成立。
 
 开关写在补丁里，不在外面换方法：4.4.0 的 `#peekLineSync` 只在实例的 `processLine` 与原型上的是同一个函数时走同步快路，从外面换掉 `processLine` 会被悄悄绕过，绕过时 `include` 照样展开，不报错。
+
+=== 条件指令管着哪几行
+
+单行的条件指令管着它自己那一行，成块的管着从下一行到配对的 `endif` 的上一行。哪一条 `endif` 配哪一条，由官方的栈说。官方读条件指令的 `#preprocessConditionalDirective` 里，入栈与出栈都不看条件成不成立：正在跳过的时候，嵌套的条件指令照样入栈；写坏的（`ifdef` 没有目标，`ifeval` 写了目标或表达式不成形）一概不入栈；`endif` 带的目标与栈顶的不同，或者栈空着，就不算数；没有目标的 `endif` 配栈顶那一条。所以配对只取决于写下的字，照字面读时照样走这个函数，只把“要不要跳过”一律定成不跳过，栈就是官方求值时的那一个，补丁在入栈、出栈时记下行号。
+
+不另写一份配对的规则：上面这几条是官方的规矩，抄出来的一份会漏，也会在升级 core 时悄悄错开。
+
+写坏的、对不上的与没有收尾的，官方在同一个函数里报日志，照字面读时因此也报，与别的日志一样进 `toolDiagnostics`。
 
 === 文件包含读成一个块
 
@@ -42,7 +50,7 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 * `include` 节点：`kind` 是 `include`，带行号（`line`）、指令原文（`raw`：补丁记下的那一截，单行的条件指令里是方括号里的 `include`）、写下的目标（`target`）、方括号里的原文（`attrlist`）与它拆出的参数（`attributes`）、上方的 metadata（`metadata`，范围在 `span`）；listing、段落里的没有块，只在 `directives` 里。
 * `include` 的参数照官方拆：方括号里的原文交给官方的 `parseAttributes`，不开替换（与块的 attrlist 同一个做法，第 8 章「Metadata Attachment」）。位置属性以 `"1"`、`"2"` 为键，留空的位置属性是 `null`；命名属性照官方给的名字，`opts=`、`options=` 官方读成 `名字-option`（`opts=optional` 是 `optional-option`，官方的 include 处理也按这个名字查），照样交出。读者不必另写一份 attrlist 的拆法。
 * 离散标题节点：每个 `floating_title`（`[discrete]`、`[float]`）交一个 `discreteHeading` 节点，留在它所在的块序列里，与别的块一样，不成容器。字段是 `title`（官方的原始标题，末尾的锚点不算）、`line`（标题行）、`ids`（同节的规则：官方认下的 metadata ID 加标题末尾的 `[[id]]`；官方生成的不放）、`metadata`（与节相同）、`span` 与 `source`（从 metadata 到标题行）。没写 ID 的也交：读者要登记离散标题的标题原文。带 ID 的照旧另登记为目标。
-* 文档上的 `directives`：每一条预处理指令的行号（`line`）、种类（`name`：`ifdef`、`ifndef`、`ifeval`、`endif`、`include`）、原文（`raw`）与坐标（`sourceSpan`，只盖原文那一截），按行号排；`name` 为 `include` 的另带 `target` 与 `attributes`，与 `include` 节点相同。单行的条件指令在同一行记两条：条件指令盖整行，方括号里的 `include` 只盖它自己。没有生效的 `:leveloffset:` 条目也在这里，`name` 是 `leveloffset`。
+* 文档上的 `directives`：每一条预处理指令的行号（`line`）、种类（`name`：`ifdef`、`ifndef`、`ifeval`、`endif`、`include`）、原文（`raw`）与坐标（`sourceSpan`，只盖原文那一截），按行号排；`name` 为 `include` 的另带 `target` 与 `attributes`，与 `include` 节点相同。单行的条件指令在同一行记两条：条件指令盖整行，方括号里的 `include` 只盖它自己。`ifdef`、`ifndef`、`ifeval` 另带 `governs`：`{ startLine, endLine }`，条件成立才在的那几行。单行的写法是它自己那一行；成块的从下一行到配对的 `endif` 的上一行，没有收尾的到文件末尾；嵌套的各给各的。中间一行也没有的、写坏了不算数的不给。没有生效的 `:leveloffset:` 条目也在这里，`name` 是 `leveloffset`。
 * 描述列表留在节的子块里，不摘成 `descriptionMetadata`：“标题下第一个描述列表是字段”是读者的约定，由读者照它自己的规则读。条目的术语（原文与坐标）、说明的文字坐标与挂上来的块都在。条目的 `span` 到官方为这个条目读进的最后一行：说明的文字（`textSourceRange`）与挂上来、嵌在里面的块（`sourceRange`），取其中最后的一行。无序、有序列表不投影成节点，嵌在说明里的列表（`键:: 第一行` 下面的 `* 甲`、`* 乙`）只能从条目的 `span` 看出来：读者从说明的第一个字切到 `span` 末行的行尾，就是这个条目写下的全部。
 * 行内字面量照第 8 章「Inline Literal Occurrence」，`raw` 与 `content` 照写下的字：读者遮住正文里引述的原话、取字段值里去掉包装的几项，都用它。
 * 交叉引用与锚点照第 7、8 章：扫描器给位置，官方确认，`raw` 与目标照写下的字。哪些文字收下它们，按官方节点实际的替换列表：listing、literal 块用 `subs` 打开了 macros 时，块里的 xref 也收（第 7 章「Inline 扫描边界」）。列表项里的锚点照官方转换时的认法：`[bibliography]` 写在引入这个文件的地方时，这个文件自己读到的是普通列表，`[[[id]]]` 官方转换成 `[` 加锚点 `id` 加 `]`，它是一个行内锚点（第 8 章「Anchor Occurrence」）。
@@ -54,7 +62,7 @@ literal mode 登记一个名为 `include` 的块宏：留在行流里的 `includ
 * 节的 metadata 里写了 ID、标题末尾又写了 `[[b]]` 时，官方不把 `[[b]]` 摘下，它留在标题里成为行内锚点。literal mode 的标题照样不算它，`b` 列在节的 `ids` 里；它仍是一个行内锚点的出现处与目标，照官方的读法。
 * attrlist 里官方把 `opts=`、`options=` 读成 `名字-option`，那不是作者写下的名字：它们与 `%名字` 一起交在 `options`，不在 `attributes`。命名的 `id=`、`role=` 也进 `ids`、`roles`。
 * 文件里没有文档标题行时（标题来自 `doctitle` 属性或别处）不交 `title`。listing 的内容取源文本的内容行；块标题只取 metadata 里写下的 `.标题`；描述列表的术语与说明的 `text` 是源文本里那一截；表格不交 `rows`（单元格的文字经过替换）。
-* Asciidoctor 的日志进 `toolDiagnostics`，`code` 是 `asciidoctor.log`，`level` 按日志的级别，有行号时带 `source`。
+* Asciidoctor 的日志进 `toolDiagnostics`，`code` 是 `asciidoctor.log`，`level` 按日志的级别，有行号时带 `source`。官方为列表项与 Markdown 引语的内容新建读取器时没有带上 document，它们的日志绕过日志器，直接打到 `console`；补丁把 document 带上，没有闭合的分隔块报在它开始的那一行。
 
 literal mode 的文档不投 RDF 1.2：06 号书的投影规则建在求过值的文档上（展开的书、生成的 ID、替换过的标题），照字面读出的文档留着写下的字，投下去的地址与标签没有意义。`rdf12()` 收到它就报错，命令行的 `--mode literal` 不收 `--format rdf12`、`rdf12-json-ld`。
 
@@ -71,5 +79,6 @@ stdin 一行一个请求：`{"path": "...", "text": "..."}`；stdout 对每个�
 
 * 开关关：现有测试与 HTML 逐字节对照照旧通过。
 * 开关开，夹具至少有：`include` 写在文档标题之前、文档头、正文、listing 与表格单元格里，正文里的带 `[preface]` 一类块属性；没有文档标题、整篇是 `include` 的文件；单行的条件指令里写 `include`；`ifdef`、`ifndef`、`ifeval` 各写一个节；`:leveloffset: +1` 之后的标题；同一个文件定义 `:x: 甲`，再在标题、attrlist 的值、块 ID（`[#id-{x}]`）、xref 的目标与 `rel=`、`include` 的目标与参数里写 `{x}`：交出的结构里没有一处“甲”，每个写下的目标都等于源文本里那一截（`[[{x}]]` 不是块锚点：块锚点的 ID 以字母、`_` 或 `:` 开头）；`[#a]` 加标题末尾的 `[[b]]`，两个都是节的 ID；对称写法的标题末尾的锚点；`[[a]]` 加 `[#c]` 的块只有 `c`；`[.a, role=b]` 与 `opts=`、`%` 的先后；`:doctitle:` 给的标题不交 `title`；标题下的描述列表留在子块里。
+* 条件指令的 `governs`：成块、单行、嵌套、没有收尾、中间没有行；`endif` 带的目标对不上、多出来的 `endif`、写坏的条件指令，照官方不算数，并报日志。
 * 连读：两个请求交回两行，坏的请求交回 `error`，下一个照常读；带 `--help` 时不等 stdin。
 * `rdf12()` 与 `--format rdf12` 拒收 literal mode 的文档。
