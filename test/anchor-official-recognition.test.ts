@@ -93,6 +93,97 @@ describe("anchors recognized by Asciidoctor", () => {
 			["同锚", "b.adoc", 3, 6],
 		]);
 	});
+
+	// 文档标题与节标题写同样的锚点，交出同样的出现；标题行的写法各试一种。
+	it.each([
+		["at the end", (m: string) => `${m} 章 [[b]]`],
+		["below an ID", (m: string) => `[#a]\n${m} 章 [[b]]`],
+		["in a symmetric title", (m: string) => `${m} 章 [[b]] ${m}`],
+		["after a subtitle", (m: string) => `${m} 章: 副 [[b, 文字]]`],
+		["in the middle", (m: string) => `${m} 章 [[b]] 尾`],
+		["as a macro", (m: string) => `${m} 章 anchor:b[]`],
+		["on the line above", (m: string) => `[[b]]\n${m} 章`],
+		["overridden on the line above", (m: string) => `[[b]]\n[#a]\n${m} 章`],
+		["escaped", (m: string) => `${m} 章 \\[[b]]`],
+	])("hands out an anchor of the document title %s as it does for a section", async (_where, heading) => {
+		const occurrences = async (text: string, lines: number, columns: number) =>
+			(await parse(text)).anchorOccurrences.map((anchor) => [
+				anchor.raw,
+				anchor.reftext,
+				anchor.anchorScope,
+				(anchor.sourceSpan?.start.line ?? 0) - lines,
+				// 记号多一个等号，标题行上的列就多一。
+				(anchor.sourceSpan?.start.column ?? 0) -
+					(anchor.anchorScope === "block" ? 0 : columns),
+			]);
+
+		expect(await occurrences(`${heading("=")}\n\n文\n`, 0, 0)).toEqual(
+			await occurrences(`= 书\n\n${heading("==")}\n\n文\n`, 2, 1),
+		);
+	});
+
+	it.each([
+		["Chapter [[b]] xref:c[]\n======================", 9],
+		["# 章 [[b]] xref:c[]", 5],
+	])("reads a document title written in another way: %j", async (heading, column) => {
+		const document = await parse(`${heading}\n\n文 [[c]]\n`);
+
+		expect(
+			document.anchorOccurrences.map((anchor) => [
+				anchor.raw,
+				anchor.sourceSpan?.start,
+			]),
+		).toEqual([
+			["[[b]]", { line: 1, column }],
+			["[[c]]", { line: heading.split("\n").length + 2, column: 3 }],
+		]);
+		expect(document.xrefOccurrences.map((xref) => xref.raw)).toEqual([
+			"xref:c[]",
+		]);
+	});
+
+	it("keeps an anchor the ID above the document title overrides out of the targets", async () => {
+		const targets = async (text: string) =>
+			(await parse(text)).targets.map((target) => [
+				target.id,
+				target.targetType,
+			]);
+
+		expect(await targets("[#a]\n= 章 [[b]]\n\n文 [[c]]\n")).toEqual([
+			["c", "inline-anchor"],
+			["a", "section"],
+		]);
+		expect(await targets("= 章 [[b]] =\n\n文\n")).toEqual([["b", "section"]]);
+		// 标题中间的官方转换得出，链接到得了。
+		expect(await targets("= 章 [[b]] 尾\n\n文\n")).toEqual([
+			["b", "inline-anchor"],
+		]);
+	});
+
+	it("gives the anchor of a book's title the place in the book file", async () => {
+		const book = writeBook("title", {
+			"book.adoc": "= 书 [[b]]\n\ninclude::a.adoc[]\n",
+			"a.adoc": "== 甲 [[a]]\n",
+		});
+		const document = await parseAbundantTree({
+			sourcePath: book,
+			mode: "book-entry",
+			documentRoot: dirname(book),
+		});
+
+		expect(
+			document.anchorOccurrences
+				.map((anchor) => [
+					anchor.ids[0],
+					anchor.source?.relativePath,
+					anchor.sourceSpan?.start.line,
+				])
+				.toSorted(),
+		).toEqual([
+			["a", "a.adoc", 1],
+			["b", "book.adoc", 1],
+		]);
+	});
 });
 
 function parse(sourceText: string): Promise<AbundantDocument> {

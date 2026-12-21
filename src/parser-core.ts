@@ -86,7 +86,7 @@ export async function parseAsciidoctorDocument(
 		sectionByLine: sourceSurfaces.sectionByLine,
 		toolDiagnostics: sourceSurfaces.toolDiagnostics,
 	});
-	const anchorOccurrences = await recognizeAnchorOccurrences({
+	const { anchorOccurrences, overridden } = await recognizeAnchorOccurrences({
 		adapter: input.adapter,
 		officialDocument: input.officialDocument,
 		lineTable: input.lineTable,
@@ -126,7 +126,15 @@ export async function parseAsciidoctorDocument(
 			: undefined,
 	});
 
-	addAnchorTargets(officialProjection.targets, anchorOccurrences);
+	// 文档标题的锚点不在这里登记：是文档 ID 的，下面以标题登记；被上方的 ID 盖掉的，链接到不了，不是目标。
+	addAnchorTargets(
+		officialProjection.targets,
+		anchorOccurrences.filter(
+			(anchor) =>
+				!overridden.has(anchor) &&
+				!anchor.ids.some((id) => titleIdentity.ids?.includes(id)),
+		),
+	);
 	completeXrefTargetTypes(xrefOccurrences, officialProjection.targets);
 	// 文档的 ID 与节的一样进 target 目录（09 号书第 8 章），以标题为目标；文档的 ID 官方不生成，有就是作者写下的。
 	for (const id of titleIdentity.ids ?? []) {

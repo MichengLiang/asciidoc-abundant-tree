@@ -4,7 +4,10 @@ import {
 	sourceAwareDocumentForLineTable,
 } from "./book-entry/source-aware-coordinate";
 import { interpretHeadingInlineMetadataAttributes } from "./heading-inline-metadata";
-import type { AttributeListReadings } from "./metadata-parser";
+import {
+	type AttributeListReadings,
+	officialMetadata,
+} from "./metadata-parser";
 import type {
 	AnchorOccurrenceNode,
 	HeadingInlineMetadataOccurrenceNode,
@@ -82,7 +85,7 @@ export function scanInlineOccurrencesInOfficialBlocks(options: {
 		toolDiagnostics: options.toolDiagnostics,
 	};
 	if (options.officialDocument) {
-		addDocumentTitleSegment(collected, options.officialDocument);
+		scanDocumentTitle(collected, options.officialDocument);
 	}
 	scanSurfaces(collected, options.blockSurfaces, options.intervalByBlock);
 	const { anchorOccurrences, headingInlineMetadataOccurrences } = collected;
@@ -570,8 +573,9 @@ function addXrefSegment(
 
 const headingMarkerPattern = /^(?:=+|#+)[ \t]+/u;
 
-// 文档标题在加载时就被官方替换了，里面的 xref 同样由官方认。标题行取官方读文档头时记下的位置（official-block-utils 的 documentTitleLine）。
-function addDocumentTitleSegment(
+// 文档标题不在官方的块树里，与节标题扫同样的两样：标题行的 xref 与锚点，上方 metadata 行的锚点。标题行取官方读文档头时
+// 记下的位置（official-block-utils 的 documentTitleLine）。
+function scanDocumentTitle(
 	collected: Collected,
 	document: AsciidoctorBlock,
 ): void {
@@ -580,11 +584,32 @@ function addDocumentTitleSegment(
 		titleLine === undefined
 			? undefined
 			: collected.lineTable.lines[titleLine - 1];
-	const marker = line ? /^=[ \t]+/u.exec(line.text) : null;
-	if (!line || !marker || !document.getDocumentTitle?.()) {
+	const header = document.getHeader?.();
+	if (!line || !header || !document.getDocumentTitle?.()) {
 		return;
 	}
-	addXrefSegment(collected, document, true, line, marker[0].length);
+	for (const { line: above } of officialMetadata(
+		collected.lineTable,
+		header,
+		collected.attributeLists,
+	)) {
+		const written = collected.lineTable.lines[above - 1];
+		if (written) {
+			scanAnchorMatches(
+				collected.lineTable,
+				written,
+				collected.anchorOccurrences,
+			);
+		}
+	}
+	addXrefSegment(
+		collected,
+		document,
+		true,
+		line,
+		headingMarkerPattern.exec(line.text)?.[0].length ?? 0,
+	);
+	scanAnchorMatches(collected.lineTable, line, collected.anchorOccurrences);
 }
 
 // 空气引号与 markdown 引语取走最后一行作出处，在 quote 块上做 normal 替换（parser.js 1117-1162 行），

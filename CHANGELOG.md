@@ -22,6 +22,7 @@ This project uses semantic versioning after `0.1.0`.
 ### Fixed
 
 - An unterminated delimited block inside a list item, a description or a markdown quote was logged to the console, past the logger: Asciidoctor creates the reader for that content without its document. It is now reported like any other log message, at the line the block starts on.
+- Anchors written on the document title are in `anchorOccurrences`, as they are for a section, in every mode: at its end, in the middle, as `anchor:id[]`, or `[[id]]` on the line above. Only the title line's xrefs were scanned, and only when it was written with `=`; a `#` or two-line document title is now scanned too. An anchor in the middle of the title is also a target. A trailing anchor overridden by an ID written above is an occurrence but not a target: Asciidoctor takes it off the title and drops it, so nothing links to it (book 09, chapter 8).
 
 Every document now carries `inlineLiteralOccurrences` (often empty) in JSON. Read in literal mode, the 339 `.adoc` files of quire's and aat's own bookshelves give documents identical to 0.9.3 apart from the new field, with 7783 occurrences, each `sourceSpan` and `content.sourceSpan` covering exactly its text, and no `inline-literal.without-source`. `headingSpan` and the added `titleSpan` are the only other changes: the 583 `.adoc` files of quire, showhouse and aat read in literal mode, and aat's own books 06–12 in book-entry mode, are otherwise identical, and the RDF projections of those books are byte-identical.
 

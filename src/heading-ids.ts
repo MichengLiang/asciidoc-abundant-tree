@@ -24,6 +24,19 @@ function sectionAnchorId(line: string): string | undefined {
 	return match && !match[1] ? match[2] : undefined;
 }
 
+// 标题这一行里从 index 起写着的 [[id]]，是不是官方从标题末尾摘下的那一个：后面只剩对称写法收尾的记号与空白。
+export function isTitleEndAnchor(
+	line: string,
+	index: number,
+	raw: string,
+	id: string,
+): boolean {
+	return (
+		sectionAnchorId(line) === id &&
+		/^(?:[ \t]+(?:=+|#+))?[ \t]*$/u.test(line.slice(index + raw.length))
+	);
+}
+
 // 官方认下的 metadata ID：按行读，后写的盖掉先写的。
 function metadataId(
 	metadata: readonly MetadataNode[] | undefined,

@@ -3,6 +3,7 @@ import {
 	type AsciidoctorBlock,
 	officialRefKind,
 } from "./asciidoctor-adapter";
+import { isTitleEndAnchor } from "./heading-ids";
 import { finishAnchorOccurrences } from "./inline-occurrence-scanner";
 import type { AnchorOccurrenceNode, ToolDiagnostic } from "./model";
 import type { LineTable } from "./source-lines";
@@ -13,7 +14,7 @@ import { offsetAt, regionText, type XrefProbeRegion } from "./xref-recognition";
 // 透传（`+++…+++`、`pass:[]`）里的写法官方原样输出，不经转换器，所以不算。不以 refs 目录为准：官方只在读段落时登记
 // 行内锚点（parser.js 1173 行），列表项、描述、单元格、块标题里的锚点转换出 <a id>，却不在目录里。
 //
-// 三种写法不经探测，按官方 refs 目录里的登记判（officialRefKind）：块锚点（单独一行的 [[id]]）与节标题末尾的 [[id]]
+// 四种写法不经探测。文档标题末尾的 [[id]] 官方读文档头时总是摘下，照标题行认。另三种按官方 refs 目录里的登记判（officialRefKind）：块锚点（单独一行的 [[id]]）与节标题末尾的 [[id]]
 // 是所附着的官方块的 ID；参考文献条目 [[[id]]] 由官方读列表项时登记为 bibref——它的正则锚定在文字开头
 // （InlineBiblioAnchorRx 的 ^），探测插在它前面的哨兵会让官方认不出它，而这一种登记是完整的。
 export async function recognizeAnchorOccurrences(input: {
@@ -23,8 +24,13 @@ export async function recognizeAnchorOccurrences(input: {
 	readonly regions: readonly XrefProbeRegion[];
 	readonly anchors: readonly AnchorOccurrenceNode[];
 	readonly toolDiagnostics: ToolDiagnostic[];
-}): Promise<AnchorOccurrenceNode[]> {
+}): Promise<{
+	readonly anchorOccurrences: AnchorOccurrenceNode[];
+	// 文档标题末尾、被上方写的 ID 盖掉的那一个：官方摘下以后丢掉，它不是目标。
+	readonly overridden: ReadonlySet<AnchorOccurrenceNode>;
+}> {
 	const kept: AnchorOccurrenceNode[] = [];
+	const overridden = new Set<AnchorOccurrenceNode>();
 	const probes = new Map<
 		XrefProbeRegion,
 		{
@@ -51,6 +57,18 @@ export async function recognizeAnchorOccurrences(input: {
 		}
 		const located = locate(input.regions, anchor);
 		if (!located) {
+			continue;
+		}
+		// 文档标题末尾的，官方读文档头时总是摘下（parseSectionTitle 收不到上方的 ID），探测重跑标题替换时却会当作行内锚点。
+		if (
+			located.region.owner === input.officialDocument &&
+			anchor.syntax === "double-bracket" &&
+			endsTitleLine(located.region, located.offset, anchor.raw, id)
+		) {
+			kept.push(anchor);
+			if (input.officialDocument.getId?.() !== id) {
+				overridden.add(anchor);
+			}
 			continue;
 		}
 		if (
@@ -88,10 +106,27 @@ export async function recognizeAnchorOccurrences(input: {
 			}
 		}
 	}
-	return finishAnchorOccurrences(kept, {
-		lineTable: input.lineTable,
-		toolDiagnostics: input.toolDiagnostics,
-	});
+	return {
+		anchorOccurrences: finishAnchorOccurrences(kept, {
+			lineTable: input.lineTable,
+			toolDiagnostics: input.toolDiagnostics,
+		}),
+		overridden,
+	};
+}
+
+// 文档标题的区域只有标题那一行，从记号之后算起。
+function endsTitleLine(
+	region: XrefProbeRegion,
+	offset: number,
+	raw: string,
+	id: string,
+): boolean {
+	const [segment] = region.segments;
+	return (
+		segment !== undefined &&
+		isTitleEndAnchor(segment.line.text, segment.startIndex + offset, raw, id)
+	);
 }
 
 // 候选落在哪个交给官方替换的区域里（xref 的区域：正文、标题与块标题、单元格、出处的文字）。不在任何区域里的写法，
