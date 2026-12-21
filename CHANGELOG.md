@@ -4,15 +4,13 @@ All notable changes to this project are documented in this file.
 
 This project uses semantic versioning after `0.1.0`.
 
-## Unreleased
+## 0.9.4 - 2026-12-21
 
 ### Added
 
 - `inlineLiteralOccurrences` on every document, in every mode: each inline monospace (`` `text` ``, ` ``text`` `) and inline passthrough (`+text+`, `++text++`, `+++text+++`, `$$text$$`, `pass:[text]`) Asciidoctor recognizes, with its `syntax`, the written `raw` and `sourceSpan`, and `content`, the unwrapped text with its own `raw` and `sourceSpan`. A reader that hands prose to another convention can hide quoted text with it, and take the unwrapped value of a field written as a literal. Recognition is Asciidoctor's, as for xrefs and anchors: the scanner proposes candidates with Asciidoctor 4.4.0's own patterns, and a candidate counts only when the probe sees Asciidoctor start it at its start sentinel and end its content at its end sentinel. Monospace Asciidoctor recognizes that no candidate matches is reported as `inline-literal.without-source` instead of being guessed (book 09, chapter 8).
-
 - `headingSpan` on sections and on the document title, in every mode: the lines the heading itself takes, one for `= Title` and `## Title`, two for a two-line title with its underline, without the metadata above. Content starts on the next line. How many lines is Asciidoctor's own reading: the bundled core patch records the last line it consumed for the heading (`sourceRange.headingEnd`), so nothing recognizes headings a second time on the source line (book 09, chapters 5 and 7).
 - `titleSpan` also for `##` titles, two-line titles and the document title; only `=` section titles had it.
-
 - Literal mode: `governs` on `ifdef`, `ifndef` and `ifeval` directives, the lines that are there only when the condition holds: the line itself for a one-line conditional, the lines up to the matching `endif` for a block, the end of the file when it is never closed. Omitted when no line is in between, or when the directive is malformed. The pairing is Asciidoctor's own conditional stack, which does not depend on whether a condition holds (book 09, chapter 13).
 
 ### Changed
@@ -24,7 +22,11 @@ This project uses semantic versioning after `0.1.0`.
 - An unterminated delimited block inside a list item, a description or a markdown quote was logged to the console, past the logger: Asciidoctor creates the reader for that content without its document. It is now reported like any other log message, at the line the block starts on.
 - Anchors written on the document title are in `anchorOccurrences`, as they are for a section, in every mode: at its end, in the middle, as `anchor:id[]`, or `[[id]]` on the line above. Only the title line's xrefs were scanned, and only when it was written with `=`; a `#` or two-line document title is now scanned too. An anchor in the middle of the title is also a target. A trailing anchor overridden by an ID written above is an occurrence but not a target: Asciidoctor takes it off the title and drops it, so nothing links to it (book 09, chapter 8).
 
-Every document now carries `inlineLiteralOccurrences` (often empty) in JSON. Read in literal mode, the 339 `.adoc` files of quire's and aat's own bookshelves give documents identical to 0.9.3 apart from the new field, with 7783 occurrences, each `sourceSpan` and `content.sourceSpan` covering exactly its text, and no `inline-literal.without-source`. `headingSpan` and the added `titleSpan` are the only other changes: the 583 `.adoc` files of quire, showhouse and aat read in literal mode, and aat's own books 06–12 in book-entry mode, are otherwise identical, and the RDF projections of those books are byte-identical.
+Compared with 0.9.3: 3268 `.adoc` files read in literal mode, and aat's own books 06–12 in book-entry mode, give the same documents apart from the added fields, and the RDF projections of those books are byte-identical. None of these files writes an anchor on its document title.
+
+### Note for TypeScript users
+
+`AbundantDocument` has a new required field, `inlineLiteralOccurrences`: code that builds an `AbundantDocument` by hand needs it, an empty array will do. `InlineLiteralOccurrenceNode` joins the `AbundantNode` union, so an exhaustive `switch` over `kind` needs the new case; the parser puts these nodes only in that field, never among `children`.
 
 ## 0.9.3 - 2026-12-10
 
